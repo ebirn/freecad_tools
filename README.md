@@ -1,26 +1,26 @@
 # FreeCAD Tools for 3D Printing
 
-A comprehensive collection of Python utilities for converting FreeCAD designs to 3MF format optimized for 3D printing with PrusaSlicer. Automate exports, embed metadata, position bodies, and preserve printer settings.
+Python tools that export FreeCAD designs to 3MF files for 3D printing with PrusaSlicer or OrcaSlicer.
 
 ## What It Does
 
-**freecad_tools** bridges FreeCAD with modern 3D printing workflows by providing:
+**freecad_tools** gives you these functions:
 
-- **🎯 3MF Export**: Convert FreeCAD bodies to 3MF files with embedded mesh data, ready for PrusaSlicer
-- **🔄 Body Rotation & Positioning**: Specify exact orientation and position in config (no manual adjustment in slicer needed)
-- **📊 Metadata Embedding**: Embed project info, version, author, and git metadata directly in 3MF files
-- **📄 TechDraw Export**: Extract technical drawings to PDF for documentation
-- **📋 Bill of Materials**: Auto-generate BOM CSV from assemblies with custom fields
-- **🏷️ Body Marking**: Mark bodies in FreeCAD for automatic export detection
-- **⚙️ Parametric Variants**: Generate multiple design variations using FreeCAD macros
-- **✍️ Text Engraving**: Personalize parts with custom text stamps and font files
-- **📋 Template Support**: Preserve PrusaSlicer printer settings across exports
-- **🔗 Git Integration**: Automatically capture commit hash, branch, and tags in exports
-- **🚀 Automation**: Use with pre-commit hooks for automatic exports on push
+- **3MF export**: exports FreeCAD bodies to 3MF files that PrusaSlicer opens directly
+- **Body rotation and position**: sets the orientation and position of each body in the config, so you do not move parts in the slicer
+- **Metadata**: writes project data (version, author) and git data into the 3MF file
+- **TechDraw export**: exports technical drawings to PDF
+- **Bill of materials**: writes a BOM CSV from assemblies, with custom fields
+- **Body marking**: marks bodies in FreeCAD, so that the export finds them without a body list
+- **Parametric variants**: generates design variants with FreeCAD macros
+- **Text engraving**: engraves text on parts with a font file of your choice
+- **Templates**: keeps the PrusaSlicer printer settings of a template 3MF file
+- **Git data**: writes the commit hash, branch and tags into each export
+- **Automation**: runs the export from a pre-commit hook on `git push`
 
 ---
 
-## Quick Start (5 Minutes)
+## Quick Start
 
 ### Basic Setup
 
@@ -52,7 +52,7 @@ A comprehensive collection of Python utilities for converting FreeCAD designs to
    open prints/MyAntenna.3mf
    ```
 
-That's it! Your 3MF file is ready for printing.
+The 3MF file is ready for printing.
 
 ---
 
@@ -127,28 +127,28 @@ python3 tools/export.py --help
 | `--batch FILE` | | Run every job in a batch YAML file (see "Batch Runs") |
 | `--jobs N` | `-j N` | Batch mode: run up to N jobs in parallel (default: 1) |
 | `--continue-on-error` | | Batch mode: keep running remaining jobs after a job fails |
-| `--doctor` | | Check the environment and exit (no export); see [Diagnosing setup issues](#diagnosing-setup-issues) |
+| `--doctor` | | Check the environment and exit (no export). See [Diagnosing setup issues](#diagnosing-setup-issues) |
 | `--json` | | With `--doctor`: print the report as JSON |
 | `--printables` | | Build the Printables upload package from existing outputs, skip export |
 | `--help` | `-h` | Show usage information |
 
-**GUI Session Modes**:
-- `item` (default): run GUI tasks as each export item is processed.
-- `run`: queue GUI tasks and execute them in one shared FreeCAD GUI session after non-GUI export steps.
+**GUI session modes**:
+- `item` (default): runs the GUI tasks of each export item when the export processes that item.
+- `run`: queues the GUI tasks and runs them in one shared FreeCAD GUI session after all other export steps.
 
-For practical end-to-end runs in this repository:
+To run a full export with the test config of this repository:
 
 ```bash
 make export
 ```
 
-To remove generated artifacts from `test_output/`:
+To remove the generated files from `test_output/`:
 
 ```bash
 make clean
 ```
 
-Equivalent `just` recipes:
+With `just`:
 
 ```bash
 just export
@@ -159,9 +159,9 @@ just gcode-bounds test_output/gcode/<file>.gcode
 
 ### Container Image Workflow
 
-This repository builds two container images and publishes them to GHCR with
-`.github/workflows/build-container-image.yml`. The build runs after CI passes for a push to a branch
-or a `v*` tag, and by hand (`workflow_dispatch`).
+`.github/workflows/build-container-image.yml` builds two container images and publishes them to GHCR.
+The build runs after CI passes for a push to a branch or a `v*` tag. You can also start it by hand
+(`workflow_dispatch`).
 
 | Variant | FreeCAD | Tags |
 | --- | --- | --- |
@@ -192,9 +192,9 @@ The `tools` image has no FreeCAD: every export command, `--dry-run` included, ex
   image and uploads the generated files as the artifact `freecad-tools-artifacts`.
 - `.github/workflows/reusable-publish-release.yml`: checks `bundle_paths`, runs the export with the
   build workflow, and publishes a GitHub release. `is_rolling_release: true` gives the rolling
-  release `nightly`; `false` gives a versioned release.
+  release `nightly`. `false` gives a versioned release.
 
-They use only files of the calling repository. You need no other repository and no local copy of
+The workflows use only files of the calling repository. You need no other repository and no local copy of
 `freecad_tools`.
 
 #### Caller workflows to copy
@@ -262,18 +262,41 @@ repository needs a `README.md`.
 | `output_root` | `generated` | Output root of the export. All of it goes into the artifact. |
 | `techdraw_timeout` | `300` | TechDraw timeout in seconds. |
 | `is_rolling_release` | `false` | `true`: release `nightly`, updated in place on each run. `false`: versioned release. |
-| `release_tag` | `""` | Tag of a versioned release. Empty: the pushed tag; a run that is not a tag push then fails. Ignored when `is_rolling_release` is `true`. |
+| `release_tag` | `""` | Tag of a versioned release. Empty: the pushed tag. A run that is not a tag push then fails. Ignored when `is_rolling_release` is `true`. |
 | `bundle_name` | `demo-artifacts` | File name of the assets: `<bundle_name>.tar.gz` and `.zip`. A versioned release adds `-<tag>`. |
 | `bundle_paths` | `README.md .freecad_tools/config.yml example.FCStd .github/workflows` | Space-separated repository files or directories in the bundle. Each must exist, or the run fails. The checksums in the release notes cover every file in them. The default suits only the demo project: set your own. |
 | `generated_paths` | `generated` | Space-separated paths of generated files in the bundle, relative to `output_root`. Missing paths are skipped. A path that also exists in the repository is taken from the repository. The default `generated` takes the full export output. |
 | `asset_paths` | `""` | Glob patterns of files to attach to the release as separate assets, next to the two archives. See the notes below. |
 
+Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
+
+- The checksums in the release notes cover every file in `bundle_paths`. The workflow sorts the files of a
+  listed directory.
+- `asset_paths` takes glob patterns separated by spaces or newlines, relative to the repository root, for
+  example `asset_paths: prints/*.3mf docs/*.csv docs/*.pdf`. Patterns can match generated files (from
+  `generated_paths`) and committed files. If a pattern matches no file, the job fails before the release changes.
+- Release assets have no folders. GitHub replaces special characters in asset names (a space becomes `.`).
+  If two selected files, or a file and an archive, get the same asset name, the job fails before the release
+  changes. The error names both paths.
+- Selected files must be regular files inside the repository. A symlink, an absolute pattern or a pattern with
+  a `..` component fails the job. A file name that keeps no allowed character (for example only non-ASCII
+  letters) fails the job. The job compares asset names without case. `**` is not supported (it acts like `*`).
+- On the rolling `nightly` release with `asset_paths` set, the job deletes every asset that the run did not
+  upload. It does this after all uploads succeeded. This also deletes assets that you added by hand. Versioned
+  releases and all other releases keep their assets.
+- If the upload fails, the tag and the release notes are already updated. `--clobber` has already deleted the
+  old asset of each name that it replaced. So an asset can be missing until the next successful run repairs the
+  release. Only the cleanup of old assets is skipped completely.
+- If you publish a versioned release again with fewer files, it keeps its older assets. Its notes then list
+  fewer assets than the release holds.
+
 #### Pinning
 
-The examples use `@main`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a directory
-(fixed on `main`, #57), and the registry has no image for it. Pin when a release after `v0.6.0` exists.
+The examples use `@main`. For stable pipelines, pin to a tag or a commit SHA. Do not pin to `v0.6.0`: it
+fails when `bundle_paths` contains a directory (fixed on `main`, #57), and the registry has no image for it.
+Pin when a release after `v0.6.0` exists.
 
-The workflow reference does not pin the tool. `container_image` defaults to `freecad-latest`, which
+The workflow reference alone does not pin the tool. `container_image` defaults to `freecad-latest`, which
 changes with every push to the default branch. To pin, set both to the same version:
 
 ```yaml
@@ -292,134 +315,109 @@ An image exists only if CI passed and the image build ran for that tag or commit
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
 On 2026-12-28 there were images for `v0.5.0` and none for `v0.6.0`.
 
-- `bundle_paths` are required repository files or directories; workflow fails if any path is missing.
-- `generated_paths` are optional generated directories/files included when present.
-- Checksums are generated from `bundle_paths` (every file inside a listed directory, sorted) and published in release notes.
-- `dry_run: true` validates `bundle_paths` and the export config only. It creates or changes no tag, release or asset.
-- `asset_paths` (optional) attaches files directly to the release, next to the two archives. It takes glob
-  patterns separated by spaces or newlines, relative to the repository root, for example
-  `asset_paths: prints/*.3mf docs/*.csv docs/*.pdf`. Patterns can match generated files (from `generated_paths`)
-  and committed files. A pattern without a matching file fails the job before the release changes.
-- Release assets have no folders, and GitHub replaces special characters in asset names (a space becomes `.`).
-  If two selected files, or a file and an archive, get the same asset name, the job fails before the release
-  changes and names both paths.
-- Selected files must be regular files inside the repository: a symlink, an absolute pattern or a pattern with a
-  `..` component fails the job. A file name that keeps no allowed character (for example only non-ASCII letters)
-  fails the job. Asset names are compared without case. `**` is not supported (it acts like `*`).
-- On the rolling `nightly` release with `asset_paths` set, the job deletes every asset that the run did not
-  upload, after all uploads succeeded. This also deletes assets added by hand. Versioned releases and all other
-  releases keep their assets.
-- If the upload fails, the tag and the release notes are already updated, and `--clobber` has already deleted
-  the old asset of each name it replaced. So an asset can be missing until the next successful run, which repairs
-  the release. Only the stale-asset cleanup is skipped completely.
-- A versioned release that you publish again with fewer files keeps its older assets, so its notes then list
-  fewer assets than the release holds.
-- For stable pipelines, pin reusable workflow usage to a tag or commit SHA instead of `@main`.
-
 ### Publishing Runbooks (Operator Guide)
 
-This section is a practical checklist for operators maintaining consumer repos that use
-the reusable workflows.
+These checklists are for operators of consumer repositories that use the reusable workflows.
 
 #### Who Does What
 
-- **Contributor**: updates CAD/docs/config and opens PRs.
-- **Operator**: runs publishing workflows, reviews run output, and manages releases/tags.
+- **Contributor**: changes the CAD files, documents and config, and opens pull requests.
+- **Operator**: runs the publishing workflows, reviews their output, and manages releases and tags.
 
 #### Nightly Release Runbook
 
-Use this when you want a rolling, latest bundle for testing/download.
+Use this runbook for a rolling bundle of the latest state, for tests and downloads.
 
-1. Ensure workflow reference is current in your consumer repo:
+1. Make sure that your consumer repository calls the current workflow reference:
    - `ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@<ref>` with `is_rolling_release: true`
-2. Confirm required bundle inputs exist in your repo:
-   - every path listed in `bundle_paths`
-3. Trigger workflow manually (`workflow_dispatch`) once after config changes.
-4. Verify jobs complete:
+2. Make sure that every path in `bundle_paths` exists in your repository.
+3. After a config change, start the workflow once by hand (`workflow_dispatch`).
+4. Check that these jobs complete:
    - `validate-release-readiness`
    - `validate-export-config / build-3mf-artifacts`
    - `publish-release`
-5. Open the `nightly` release and confirm assets:
-   - `<bundle>.tar.gz`, `<bundle>.zip`
-   - notes include checksum block
+5. Open the `nightly` release and check that:
+   - the assets `<bundle>.tar.gz` and `<bundle>.zip` exist
+   - the notes contain the checksum block
    - the `nightly` tag points to the commit that the run built (each run moves it)
-   - the release is a prerelease, so GitHub never shows it as "Latest": `/releases/latest` links do not
-     find it
-6. If GitHub rejects moving the tag, the log shows its message. Possible causes: a tag ruleset or protected
-   tag, an immutable release, a token without `contents: write`, or commits that change `.github/workflows`.
-   Delete the release and tag once (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
+   - the release is a prerelease. GitHub never shows it as "Latest", so `/releases/latest` links do not
+     find it.
+6. If GitHub rejects the tag move, the log shows the GitHub message. Possible causes are a tag ruleset or a
+   protected tag, an immutable release, a token without `contents: write`, or commits that change
+   `.github/workflows`. Delete the release and the tag once (`gh release delete nightly --cleanup-tag --yes`).
+   Then run the workflow again.
 
 #### Tagged Release Runbook
 
-Use this for versioned, reproducible releases.
+Use this runbook for versioned releases that you can reproduce.
 
-1. Ensure workflow reference is current:
+1. Make sure that your repository calls the current workflow reference:
    - `ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@<ref>` with `is_rolling_release: false`
-2. Verify `bundle_paths` and expected generated directories.
-3. Trigger by tag push (`v*`) or manual dispatch with `release_tag`.
-4. Verify jobs complete:
+2. Check `bundle_paths` and the generated directories that you expect.
+3. Push a `v*` tag, or start the workflow by hand with `release_tag`.
+4. Check that these jobs complete:
    - `validate-release-readiness`
    - `validate-export-config / build-3mf-artifacts`
    - `publish-release`
-5. Confirm GitHub release exists for the intended tag with:
+5. Check that the GitHub release for the tag exists and has:
    - release notes
-   - `.tar.gz` and `.zip` assets
-   - checksum section in notes
+   - the `.tar.gz` and `.zip` assets
+   - a checksum section in the notes
 
 #### Troubleshooting Quick Guide
 
 - **Missing required bundle path**
-  - Symptom: readiness job fails before export.
-  - Fix: correct `bundle_paths` or commit the missing files.
+  - Symptom: the readiness job fails before the export.
+  - Fix: correct `bundle_paths`, or commit the missing files.
 
-- **Artifact download failure in publish job**
+- **Artifact download fails in the publish job**
   - Symptom: `gh run download` fails for `freecad-tools-artifacts`.
-  - Fix: inspect `validate-export-config` job and resolve export/container errors first.
+  - Fix: read the log of the `validate-export-config` job and fix the export or container errors first.
 
-- **Container/export failures**
-  - Symptom: failure in `build-3mf-artifacts` during container run.
-  - Fix: verify `config_path`, `project_root`, and FreeCAD export config validity; rerun in dry-run first.
+- **Container or export fails**
+  - Symptom: `build-3mf-artifacts` fails during the container run.
+  - Fix: check `config_path`, `project_root` and the export config. Run with `dry_run: true` first.
 
-- **Unexpected release contents**
-  - Symptom: missing docs/prints in final archive.
-  - Fix: ensure `generated_paths` matches actual generated output directories.
+- **Release contents are not as expected**
+  - Symptom: documents or prints are missing in the archive.
+  - Fix: make sure that `generated_paths` matches the directories that the export writes.
 
 - **Reference drift**
-  - Symptom: behavior changed unexpectedly after upstream workflow updates.
+  - Symptom: the behaviour changed after an update of the upstream workflow.
   - Fix: pin the workflow reference and `container_image` together (see [Pinning](#pinning)).
 
 #### Fresh-User Trial Checklist
 
-Use this to validate docs/workflows from a clean operator perspective:
+Use this checklist to test the documents and workflows as a new operator:
 
-1. Start from a fresh clone of consumer repo.
-2. Follow only README runbook instructions.
-3. Run nightly workflow manually.
-4. Run tagged workflow manually with a test tag name.
-5. Confirm release assets and notes without using local tribal knowledge.
-6. Record any ambiguous step and update README immediately.
+1. Start from a new clone of the consumer repository.
+2. Follow only the runbook instructions in this README.
+3. Start the nightly workflow by hand.
+4. Start the tagged workflow by hand with a test tag name.
+5. Check the release assets and notes. Use only what the README says.
+6. Write down each step that is not clear, and update the README.
 
 #### Fresh-User Trial Report (Latest)
 
-Most recent trial date: `2026-05-09`
+Date of the last trial: `2026-05-09`
 
-Trial target repository:
+Target repository of the trial:
 - `ebirn/freecad_release_demo`
 
-Executed workflow runs:
+Workflow runs of the trial:
 - Nightly (candidate branch): `https://github.com/ebirn/freecad_release_demo/actions/runs/25598613599`
 - Tagged (candidate branch): `https://github.com/ebirn/freecad_release_demo/actions/runs/25598663410`
 - Nightly (post-merge `@main` baseline): `https://github.com/ebirn/freecad_release_demo/actions/runs/25599105399`
 - Tagged (post-merge `@main` baseline): `https://github.com/ebirn/freecad_release_demo/actions/runs/25599105988`
 
-Observed result:
-- All workflow jobs completed successfully.
-- Release assets and notes were generated as expected.
-- No internal `freecad_tools` script dependency was required in caller repositories.
+Result:
+- All workflow jobs completed.
+- The workflows generated the release assets and notes as expected.
+- The caller repositories needed no script from `freecad_tools`.
 
 #### Wiki Runbook Outline (Copy to Wiki)
 
-Suggested wiki pages for operator-facing publishing docs:
+Proposed wiki pages for the publishing documentation for operators:
 
 1. **Nightly Publishing Runbook**
    - Purpose and when to use nightly
@@ -440,22 +438,17 @@ Suggested wiki pages for operator-facing publishing docs:
    - Post-merge switch back to `@main`
    - Pinning policy for stable consumer repos (tag/SHA)
 
-**Config File Discovery** (when not specified):
-1. `.freecad_tools/config.yml` (per-project unified config)
-2. `.freecad_tools/export.yml` (legacy per-project export config)
-3. `export_config.yml` (legacy config in current directory)
-
 ### Output Root Override
 
-You can relocate generated outputs (3MF, TechDraw PDFs, screenshots, BOM CSV, slicer G-code)
-without changing individual paths in each export item.
+The output root moves all generated files (3MF, TechDraw PDFs, screenshots, BOM CSV, slicer G-code) to
+another directory. You do not change the paths in each export item.
 
-Supported controls:
+Set the output root in one of these ways:
 - CLI: `--output-root PATH`
 - Environment: `FREECAD_TOOLS_OUTPUT_ROOT`
 - Config: top-level `output_root: PATH`
 
-Precedence:
+If you set more than one, this order applies (first wins):
 1. `--output-root`
 2. `FREECAD_TOOLS_OUTPUT_ROOT`
 3. `output_root` in YAML config
@@ -481,15 +474,17 @@ export:
       output: docs/bom.csv
 ```
 
-With this config, files resolve under `generated/`:
+With this config, the export writes these files below `generated/`:
 - `generated/prints/demo.3mf`
 - `generated/docs/Demo.pdf`
 - `generated/docs/images/...`
 - `generated/docs/bom.csv`
 
-The output root applies to every relative output path: explicit paths, each entry of a `bom` list, and the
-defaults for paths you leave out. Slicer G-code without `slicer.output_dir` goes next to the 3MF file. The
-defaults, relative to the output root:
+The output root applies to every relative output path (`output`, `techdraw.output_dir`,
+`screenshots.output_dir`, `bom.output`, `slicer.output_dir`): to paths you set, to each entry of a `bom` list,
+and to the defaults of paths you leave out. Absolute paths stay as they are. The output root does not change
+`source`: the export resolves it from the project or config location. Slicer G-code without
+`slicer.output_dir` goes next to the 3MF file. The defaults, relative to the output root:
 
 | Output | Default |
 | --- | --- |
@@ -500,8 +495,8 @@ defaults, relative to the output root:
 
 ### Batch Runs
 
-Run several export configs (also from different projects) as one queue. Each job runs
-`export.py` in its own subprocess, exactly like a separate manual run:
+A batch runs several export configs as one queue. The configs can come from different projects. Each job
+runs `export.py` in its own subprocess, the same as a separate manual run:
 
 ```yaml
 # batch.yml - relative paths resolve against this file's directory
@@ -517,24 +512,24 @@ python3 tools/export.py --batch batch.yml --continue-on-error  # run all jobs
 python3 tools/export.py --batch batch.yml -j 2                 # up to 2 jobs in parallel
 ```
 
-- Each job runs with its project root as working directory: the parent of `.freecad_tools/`, else the
-  config's folder. Relative paths in the config (`source:`, `output:` and so on) resolve there, not against
-  the batch file's folder. `~` is expanded in `config` and `output_root`.
-- `--dry-run`, `--slicer-dry-run` and `-v` apply to every job. `--name`, `--list-exports`, `--output-root`,
-  `--gui-only`, `--screenshots-only` and a config argument are errors with `--batch` (set `config` and
-  `output_root` per job). `--jobs` and `--continue-on-error` are errors without `--batch`.
-- Each job logs its status (`pending`, `running`, `success`, `failed`, or `skipped` after an earlier
-  failure) and its duration. A summary of all jobs follows at the end.
-- The exit code is `1` if any job failed, else `0`. After Ctrl-C no new job starts, running jobs end,
-  the summary is printed and the exit code is `130`.
+- Each job runs in its project root: the parent of `.freecad_tools/`, else the folder of the config.
+  Relative paths in the config (`source:`, `output:` and other paths) resolve there, not against the folder
+  of the batch file. The batch expands `~` in `config` and `output_root`.
+- `--dry-run`, `--slicer-dry-run` and `-v` apply to every job. With `--batch`, these are errors: `--name`,
+  `--list-exports`, `--output-root`, `--gui-only`, `--screenshots-only` and a config argument. Set `config`
+  and `output_root` per job instead. Without `--batch`, `--jobs` and `--continue-on-error` are errors.
+- Each job logs its status and its duration. The status is `pending`, `running`, `success`, `failed`, or
+  `skipped` after an earlier failure. A summary of all jobs follows at the end.
+- The exit code is `1` if any job failed, else `0`. After Ctrl-C, no new job starts and the running jobs
+  end. Then the batch prints the summary and exits with `130`.
 - With `--jobs` greater than 1, the output of the jobs is interleaved. Jobs with the same project root
-  share its `fc_export.log`, and they must not write the same output files when they run in parallel.
-- There is no per-job timeout.
+  share its `fc_export.log`. Jobs that run in parallel must not write the same output files.
+- A job has no timeout.
 
 ### Printables Upload Package
 
-Printables.com has no public upload API. `--printables` prepares everything for a manual upload
-from outputs that already exist (run the export first). It does not run FreeCAD.
+Printables.com has no public upload API. `--printables` prepares a manual upload from outputs that
+already exist, so run the export first. `--printables` does not run FreeCAD.
 
 ```yaml
 printables:
@@ -560,13 +555,12 @@ Result (under the output root):
 - `printables/<title>/files/` - models, PDFs, BOM and other files
 - `printables/<title>/images/` - `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
 - `printables/<title>/description.html` and `description.txt` - the description file, converted
-  (headings, lists, bold, italic, inline code)
 - `printables/<title>/printables_metadata.json` - your keys plus the staged `files` and `images` lists
 - `printables/<title>.zip` - the same content as one archive
 
-- `printables/<title>/description.html` and `description.txt` cover headings (`#` to `###`), `-`/`*` and
-  numbered lists, `**bold**`, `*italic*`, `` `code` `` and fenced code blocks. Not converted (kept as plain text):
-  nested lists, tables, links, images, `####` and deeper headings.
+The conversion of the description covers headings (`#` to `###`), `-`/`*` and numbered lists, `**bold**`,
+`*italic*`, `` `code` `` and fenced code blocks. It keeps these as plain text: nested lists, tables, links,
+images, `####` and deeper headings.
 
 The command fails, and changes nothing on disk, if:
 - a pattern matches no files, two files have the same name, or a pattern is absolute or contains `..`
@@ -575,11 +569,11 @@ The command fails, and changes nothing on disk, if:
   (it only replaces a folder that contains `printables_metadata.json`)
 - the section contains `images`, `description_html` or `description_text` (these keys are generated)
 
-Files under `output_dir` are never collected, so a package does not contain an earlier package.
-`--printables` cannot be combined with `--dry-run`, `--name`, `--list-exports`, `--gui-only` or
-`--screenshots-only`. The pre-commit hook does not run it.
+The command never collects files under `output_dir`, so a package does not contain an earlier package.
+You cannot combine `--printables` with `--dry-run`, `--name`, `--list-exports`, `--gui-only` or
+`--screenshots-only`. The pre-commit hook does not run `--printables`.
 
-Manual upload on printables.com:
+To upload on printables.com:
 1. Click **Upload model**. Drag in the files from `files/` (3MF/STL as model files, PDF and CSV as other files).
 2. Drag in the images from `images/`.
 3. Open `description.html` in a browser, copy the rendered text and paste it into the description field
@@ -590,7 +584,7 @@ Manual upload on printables.com:
 
 ## Body Selection Modes
 
-**NEW!** Explicitly control how bodies are selected for export with the `body_source` field.
+The `body_source` field selects how the export finds the bodies.
 
 | Mode | Description | Use Case |
 |------|-------------|----------|
@@ -599,7 +593,8 @@ Manual upload on printables.com:
 
 ### Config Mode: `body_source: config`
 
-Bodies are specified explicitly in the YAML config. This is the default mode when `bodies` list is provided.
+The YAML config lists the bodies. Without `body_source`, a `bodies` list selects this mode (see
+[Backward Compatibility](#backward-compatibility)).
 
 ```yaml
 export:
@@ -620,7 +615,7 @@ export:
 
 ### Properties Mode: `body_source: properties`
 
-Bodies are selected automatically based on FreeCAD custom properties. No `bodies` list needed.
+The export selects the bodies by their FreeCAD custom properties. You need no `bodies` list.
 
 ```yaml
 export:
@@ -630,7 +625,8 @@ export:
     output: prints/output.3mf
 ```
 
-**Required Properties** (added automatically by `macros/set_export_properties.py`):
+**Properties** (the macro `macros/set_export_properties.py` adds them, see
+[Setting Properties via Macro](#setting-properties-via-macro)):
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
@@ -638,35 +634,20 @@ export:
 | `ExportCount` | App::PropertyInteger | 1 | Number of copies to export |
 | `ExportRotation` | App::PropertyRotation | identity | Orientation (axis+angle format) |
 
-**All properties are grouped under `freecad_tools` in the FreeCAD Properties panel.**
+The macro puts all three properties in the group `freecad_tools` of the FreeCAD Properties panel.
 
-**Axis+Angle Rotation Format** (matches FreeCAD GUI display):
-```yaml
-rotation:
-  axis: [0, 0, 1]   # X, Y, Z direction vector (normalized automatically)
-  angle: 45         # Degrees (positive = counter-clockwise)
-```
-
-**Example**: Rotate 90° around X-axis:
-```yaml
-rotation:
-  axis: [1, 0, 0]
-  angle: 90
-```
-
-**Why Axis+Angle?**
-- Unambiguous (no Euler angle convention confusion)
-- No gimbal lock issues
-- Matches what FreeCAD displays in Properties panel
-- `FreeCAD.Rotation` objects use this format natively
+`ExportRotation` holds an axis and an angle, the same as the config format
+`rotation: {axis: [x, y, z], angle: deg}` (see [2. Export with Orientation](#2-export-with-orientation)).
+The Properties panel shows the angle in degrees, and the export applies it in degrees.
 
 ### Backward Compatibility
 
-If `body_source` is not specified, it is inferred from the `bodies` list:
-- **With `bodies` list**: defaults to `config` mode (with deprecation warning)
-- **Without `bodies` list**: defaults to `properties` mode (with deprecation warning)
+If `body_source` is not set, the export selects the mode from the `bodies` list and logs a deprecation
+warning:
+- **With a `bodies` list**: `config` mode
+- **Without a `bodies` list**: `properties` mode
 
-**Migration**: Add `body_source: config` or `body_source: properties` to your configs to suppress warnings.
+**Migration**: add `body_source: config` or `body_source: properties` to your configs. Then the warning stops.
 
 #### Config Format Compatibility
 
@@ -676,25 +657,25 @@ If `body_source` is not specified, it is inferred from the `bodies` list:
 | Format | Status | Since / changed in |
 |--------|--------|--------------------|
 | `export_config.yml` in the project root | Supported (last discovery fallback) | v0.1.0 |
-| `.freecad_tools/export.yml` | Supported (second discovery candidate) | v0.1.0; `.freecad_tools/config.yml` preferred since v0.6.0 |
+| `.freecad_tools/export.yml` | Supported (second discovery candidate) | v0.1.0. `.freecad_tools/config.yml` preferred since v0.6.0 |
 | `bodies` list without `body_source` | Deprecated: inferred as `config`, warning | v0.3.0 |
 | No or empty `bodies` without `body_source` | Deprecated: inferred as `properties`, warning | v0.3.0 |
 | Euler rotation `rotation: [x, y, z]` | Supported | v0.1.0 |
 | Axis/angle rotation `rotation: {axis: [x, y, z], angle: deg}` | Supported | v0.3.0 |
 | `bom:` as a single mapping | Supported | v0.2.0 |
 | `bom:` as a list of mappings | Supported | v0.3.0 |
-| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list; `--dry-run` reports a schema error | v0.6.0 |
+| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list. `--dry-run` reports a schema error | v0.6.0 |
 
 ---
 
 ### Setting Properties via Macro
 
-Use the `macros/set_export_properties.py` macro to set export properties on bodies:
+The macro `macros/set_export_properties.py` sets the export properties on bodies.
 
 **GUI Mode** (run from FreeCAD Macro menu):
-1. Select bodies in the 3D view
-2. Run the macro
-3. All selected bodies get export properties with `ExportTo3MF=True`
+1. Select the bodies in the 3D view.
+2. Run the macro.
+3. The macro adds the export properties to all selected bodies and sets `ExportTo3MF=True`.
 
 **CLI Mode**:
 ```bash
@@ -702,6 +683,8 @@ Use the `macros/set_export_properties.py` macro to set export properties on bodi
   /path/to/freecad_tools/macros/set_export_properties.py \
   MyDesign.FCStd Body1 --count 3 --rotation-axis 0 0 1 --rotation-angle 45
 ```
+
+`--rotation-angle` is in degrees.
 
 **List all objects and their properties**:
 ```bash
@@ -714,7 +697,7 @@ freecadcmd /path/to/freecad_tools/macros/set_export_properties.py MyDesign.FCStd
 
 ### 1. Simple Export (Basic)
 
-Export bodies from FreeCAD to 3MF:
+This config exports two bodies to one 3MF file:
 
 ```yaml
 export:
@@ -727,30 +710,32 @@ export:
 ```
 
 **What happens**:
-- Reads `MyDesign.FCStd`
-- Exports "Body" and "Body002" as mesh objects
-- Creates `prints/SimpleProject.3mf`
-- Ready to open in PrusaSlicer
+- The export reads `MyDesign.FCStd`.
+- It exports "Body" and "Body002" as mesh objects.
+- It writes `prints/SimpleProject.3mf`, which PrusaSlicer opens directly.
 
 ---
 
-### 2. Export with Orientation (NEW!)
+### 2. Export with Orientation
 
-Position bodies exactly where they should be without manual adjustment.
+The config sets the orientation and position of each body, so you do not move parts in the slicer.
 
-**Two rotation formats supported:**
+**The two rotation formats:**
 
-**Euler Format** (existing, backward compatible):
+**Euler Format**:
 ```yaml
 rotation: [0, 0, 45]  # [X, Y, Z] degrees around the fixed document axes: X first, then Y, then Z
 ```
 
-**Axis+Angle Format** (NEW - matches FreeCAD GUI):
+**Axis+Angle Format** (the format that the FreeCAD Properties panel shows):
 ```yaml
 rotation:
   axis: [0, 0, 1]   # Direction vector (normalized automatically)
   angle: 45        # Degrees around that axis
 ```
+
+A positive angle turns counter-clockwise. Axis+angle has no Euler order to get wrong and no gimbal lock.
+`FreeCAD.Rotation` uses the same format.
 
 **Example with both formats:**
 
@@ -775,17 +760,13 @@ export:
     output: prints/Antenna_Positioned.3mf
 ```
 
-**Why this matters**:
-- ✅ Pre-positioned for optimal printing
-- ✅ Save time in PrusaSlicer
-- ✅ Consistent orientation across exports
-- ✅ Supports multiple copies with different positions
-- ✅ Axis+Angle format matches FreeCAD Properties panel display
+Every export has the same orientation, and the same body can appear several times with different positions
+(see [2. Multiple Copies with Different Orientations](#2-multiple-copies-with-different-orientations)).
 
 **How rotation and position work**:
 
-The body is exported with the coordinates of its own shape: its `Shape` with the body's own Placement. The
-Placement of an `App::Part` container that holds the body is not applied. Then the transform is applied:
+The export uses the coordinates of the body's own shape: its `Shape` with the body's own Placement. It does
+not apply the Placement of an `App::Part` container that holds the body. Then it applies the transform:
 
 1. `rotation` turns the body around the **document origin** (not around the part), using the fixed document
    axes.
@@ -828,10 +809,10 @@ export:
 - Each part must lie inside the bed in X and Y after rotation and position.
 - No two parts may share volume. Parts whose bounding boxes overlap but whose volumes do not (for example
   nested L-shaped parts) pass.
-- On a problem the export fails and writes no 3MF file. The error names the parts and gives the distance over
-  the edge or the shared volume. All problems of an item (plate problems and missing bodies) are reported
-  together. A real export stops at the first item that fails; `--dry-run` makes the same checks and reports
-  the problems of all items.
+- On a problem, the export fails and writes no 3MF file. The error names the parts and gives the distance
+  over the edge or the shared volume. The export reports all problems of an item (plate problems and missing
+  bodies) together. A real export stops at the first item that fails. `--dry-run` makes the same checks and
+  reports the problems of all items.
 - The check also covers `body_source: properties` and repeated bodies (`ExportCount`).
 - Not checked: part height, parts above the bed, distance between parts, brim and skirt. Without `plate`,
   nothing is checked.
@@ -840,7 +821,7 @@ export:
 
 ### 3. Export with Metadata
 
-Embed project information directly in the 3MF file:
+The `metadata` keys go into the 3MF file:
 
 ```yaml
 export:
@@ -856,22 +837,20 @@ export:
       Description: "Optimized for 0.4mm nozzle"
 ```
 
-**Auto-Added Metadata** (if in git repo):
+**Git metadata** (added when the project is in a git repository):
 - `GitCommit`: Commit hash (short form)
 - `GitBranch`: Current branch name
 - `GitTags`: Any tags on current commit
 - `GitRemote`: Repository URL
 
-**View in PrusaSlicer**:
-- Open the 3MF file
-- Metadata appears in object properties
-- Track which version of the model is on your print bed
+**In PrusaSlicer**: open the 3MF file. The metadata appears in the object properties, so you can see which
+version of the model is on the print bed.
 
 ---
 
 ### 4. Multiple Exports at Once
 
-Export multiple designs from one config:
+One config can export several designs:
 
 ```yaml
 export:
@@ -895,23 +874,25 @@ export:
     output: prints/CableGuide.3mf
 ```
 
-**Result**: Three 3MF files created, all with metadata and git info
+**Result**: three 3MF files, each with metadata and git data.
 
 ---
 
 ### 5. Export Only Marked Bodies
 
-Mark bodies in FreeCAD and let the tool find them automatically:
+Mark bodies in FreeCAD, and the export finds them. The macro in
+[Setting Properties via Macro](#setting-properties-via-macro) sets the properties for you. To set them by hand:
 
 **In FreeCAD**:
-1. Select a body in the tree
-2. Add custom property:
+1. Select a body in the tree.
+2. Add a custom property:
    - Name: `ExportTo3MF`
    - Type: Boolean
    - Value: `True`
-3. Repeat for all bodies to export
+3. Do this for all bodies to export.
 
-**In config** (leave bodies empty):
+**In config** (leave bodies empty). Without `body_source`, this form logs a deprecation warning. Add
+`body_source: properties` to stop it (see [Properties Mode](#properties-mode-body_source-properties)).
 ```yaml
 export:
   - name: AutoExport
@@ -921,15 +902,14 @@ export:
 ```
 
 **Benefits**:
-- ✅ No need to update config when adding bodies
-- ✅ Visual marking in FreeCAD (custom property is visible)
-- ✅ Flexible - mark different sets for different exports
+- You do not change the config when you add bodies.
+- The custom property shows in FreeCAD which bodies the export takes.
 
 ---
 
 ### 6. Keep STL Files for Inspection
 
-Sometimes you want to inspect the intermediate STL files:
+To inspect the intermediate STL files, keep them:
 
 ```yaml
 export:
@@ -946,16 +926,19 @@ export:
 - `prints/MyDesign.3mf` - Final 3MF file
 - `prints/stl/DebugExport_Body.stl` - Intermediate mesh file
 
+`keep_stl: true` needs `stl_output_dir`. Without it, the export writes the STL files to a temporary folder
+and deletes them.
+
 **Use cases**:
 - Inspect mesh quality before printing
-- Use in other tools (Meshmixer, etc.)
+- Use the meshes in other tools, for example Meshmixer
 - Debug export issues
 
 ---
 
 ### 7. Export TechDraw Pages to PDF
 
-Extract technical drawings from your FreeCAD documents:
+The export writes the TechDraw pages of the document to one PDF file:
 
 ```yaml
 export:
@@ -973,23 +956,24 @@ export:
 ```
 
 **How It Works**:
-TechDraw PDF export uses a two-step pipeline:
-1. FreeCAD GUI binary exports individual page PDFs via `TechDrawGui.exportPageAsPdf()`
-2. Pages are merged with optional cover page (metadata, TOC, BOM) and instructions
+The TechDraw PDF export has two steps:
+1. The FreeCAD GUI binary exports each page to a PDF with `TechDrawGui.exportPageAsPdf()`.
+2. `tools/techdraw_pdf.py` merges the pages with an optional cover page (metadata, TOC, BOM) and the instructions.
 
-This requires the FreeCAD GUI binary (not freecadcmd). On macOS it runs headlessly without displaying a window. Set `FREECAD_GUI_BINARY` environment variable if FreeCAD is not in a standard location.
+This export needs the FreeCAD GUI binary, not `freecadcmd`. On macOS the binary runs without a window. If
+FreeCAD is not in a standard location, set the `FREECAD_GUI_BINARY` environment variable.
 
 **Why use this**:
-- Keep technical drawings in sync with CAD model
-- Embed in documentation
-- Version control drawings alongside 3MF
-- PDF preserves all annotations, hatching, dimensions, and balloons
+- The drawings stay in sync with the CAD model.
+- You can put the PDF in your documentation.
+- The drawings are in version control next to the 3MF file.
+- The PDF keeps all annotations, hatching, dimensions and balloons.
 
 ---
 
 ### 8. Generate Publication Screenshots
 
-Generate publication-ready screenshots (Thingiverse/Printables) using the FreeCAD GUI renderer.
+The FreeCAD GUI renders screenshots of the bodies, for example for Thingiverse or Printables.
 
 ```yaml
 export:
@@ -1008,14 +992,14 @@ export:
 ```
 
 Notes:
-- Requires the FreeCAD GUI binary (not `freecadcmd`).
-- Screenshot failures are non-fatal to the main export.
+- Screenshots need the FreeCAD GUI binary, not `freecadcmd`.
+- If a screenshot fails, the rest of the export continues.
 
 ---
 
 ### 9. Generate Bill of Materials (BOM)
 
-Automatically extract parts lists from assemblies:
+The export writes a parts list of the document to a CSV file:
 
 ```yaml
 export:
@@ -1034,24 +1018,24 @@ export:
         - price
 ```
 
-The CSV is written for every item with `bom:`. It needs no `techdraw:` entry and does not start the FreeCAD
-GUI. With `techdraw:`, the PDF also contains the BOM (the last one of a `bom` list). `--screenshots-only`
-writes no BOM. Without `output`, the CSV goes to `docs/<name>_bom.csv`. `output_root` applies to every BOM
-path (see "Output Root Override").
+The export writes the CSV for every item with `bom:`. The CSV needs no `techdraw:` entry and does not start
+the FreeCAD GUI. With `techdraw:`, the PDF also contains the BOM (the last one of a `bom` list).
+`--screenshots-only` writes no BOM. Without `output`, the CSV goes to `docs/<name>_bom.csv`. `output_root`
+applies to every BOM path (see [Output Root Override](#output-root-override)).
 
-**BOM Sources** (tried in order):
+**BOM Sources** (`source: auto` tries them in this order):
 
-1. **`assembly`** - FreeCAD 1.0+ native Assembly workbench
-   - Reads assembly tree and counts duplicates
-   - Most detailed and accurate
+1. **`assembly`** - the native Assembly workbench of FreeCAD 1.0+
+   - Reads the assembly tree and counts duplicates
+   - Gives the most detail
 
 2. **`spreadsheet`** - FreeCAD Spreadsheet workbench
-   - Reads cells from "BOM" spreadsheet
-   - Good for manual part lists
+   - Reads the cells of the "BOM" spreadsheet
+   - Good for part lists that you write by hand
 
-3. **`parts`** - Fallback to Part/Body objects
-   - Lists all Part and Body objects in document
-   - Simple but less detailed
+3. **`parts`** - fallback to Part/Body objects
+   - Lists all Part and Body objects in the document
+   - Gives the least detail
 
 **Custom Spreadsheet Name**:
 ```yaml
@@ -1061,7 +1045,7 @@ bom:
   output: docs/parts.csv
 ```
 
-**Spreadsheet layout**: a sheet is the place to list bought parts such as tubing, wire or screws next to the
+**Spreadsheet layout**: use a sheet to list bought parts, such as tubing, wire or screws, next to the
 printed parts. Example sheet named `BOM`:
 
 | | A | B | C | D |
@@ -1097,9 +1081,9 @@ Boom front piece,1,199,PVC square tube 15.5 x 15.5 x 1.5 mm
 ClipCross,4,,"PETG, printed"
 ```
 
-**What gets generated**:
-- CSV file with columns matching the BOM source:
-  - **Assembly**: Columns from BomObject (e.g., `Index`, `Name`, `Description`, `File Name`, `Quantity`)
+**What the export writes**:
+- A CSV file with the columns of the BOM source:
+  - **Assembly**: the columns of the BomObject (for example `Index`, `Name`, `Description`, `File Name`, `Quantity`)
   - **Spreadsheet**: `label`, `quantity`, plus the custom fields from columns C onward (see "Spreadsheet layout")
   - **Parts**: `label`, `quantity`, plus any custom fields
 - Example output (assembly source):
@@ -1110,10 +1094,10 @@ ClipCross,4,,"PETG, printed"
   ```
 
 **Why use this**:
-- ✅ Track bill of materials alongside design
-- ✅ Pricing and vendor info
-- ✅ Auto-count duplicates in assemblies
-- ✅ Easy import to spreadsheets for procurement
+- The bill of materials stays next to the design.
+- Custom fields can hold prices and vendors.
+- The assembly source counts duplicate parts.
+- Spreadsheet programs open the CSV for purchasing.
 
 ---
 
@@ -1162,15 +1146,12 @@ export:
     source: example.FCStd
 ```
 
-Notes:
-- `output_root` applies to relative output fields (`output`, `techdraw.output_dir`, `screenshots.output_dir`, `bom.output`, `slicer.output_dir`), to every entry of a `bom` list, and to the defaults of these fields.
-- Absolute paths are preserved.
-- `source` remains resolved from project/config location.
+For the paths that `output_root` changes, see [Output Root Override](#output-root-override).
 
 ### TechDraw and Screenshot Source Selectors
 
 An export item with a `techdraw:` mapping must set `techdraw_source`. An export item with a
-`screenshots:` mapping must set `screenshot_source`. Without them the config validation fails.
+`screenshots:` mapping must set `screenshot_source`. Without them, the config validation fails.
 `screenshots: true` (short form) needs no `screenshot_source`.
 
 | Key | Value | Effect |
@@ -1252,14 +1233,16 @@ slicer:
 ```
 
 Notes:
-- Native-profile mode only: no profile translation between slicers.
-- If `template` is set on the export item, profile fields may be omitted.
-- Without `template`, provide either profile fields or `use_config_bundle: true`.
-- For `engine: prusa`, if profile overrides are omitted and `template` is set, slicer settings are loaded from `Metadata/Slic3r_PE.config` in the template 3MF via a temporary `--load` config bundle.
-- For `engine: orca`, if `template` is set and no explicit config bundle is provided, the same template config is passed via `--load-settings`.
-- Prusa binary G-code may not be plain text; use `tools/gcode_bounds.py` to report XY bounds.
+- Each slicer uses its own native profiles. The tool does not translate profiles between slicers.
+- If the export item sets `template`, you can leave out the profile fields.
+- Without `template`, set the profile fields or `use_config_bundle: true`.
+- For `engine: prusa` with `template` and without profile fields, the slicer loads its settings from
+  `Metadata/Slic3r_PE.config` in the template 3MF, through a temporary `--load` config bundle.
+- For `engine: orca` with `template` and without a config bundle, the slicer gets the same template config
+  through `--load-settings`.
+- Prusa binary G-code can be other than plain text. To report its XY bounds, use `tools/gcode_bounds.py`.
 
-**Multiple BOMs from Different Assemblies**:
+**Multiple BOMs from Different Assemblies** (see [BOM Generation Configuration](#bom-generation-configuration)):
 ```yaml
 bom:
   - assembly: MainAssembly
@@ -1316,6 +1299,12 @@ export:
 ---
 
 ### Config File Location
+
+If you do not give a config file, the export uses the first of these files that exists:
+1. `.freecad_tools/config.yml` (per-project unified config)
+2. `.freecad_tools/export.yml` (legacy per-project export config)
+3. `export_config.yml` (legacy config in current directory)
+
 ```
 MyProject/
 ├── .freecad_tools/
@@ -1325,7 +1314,7 @@ MyProject/
 
 Use `examples/config.yml` as the starter template.
 
-Or legacy location:
+The legacy location:
 ```
 MyProject/
 ├── export_config.yml       # ← Alternative location
@@ -1334,21 +1323,23 @@ MyProject/
 
 ### Configuration Schema
 
-The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. `--dry-run` validates the
-config against it in addition to the existing checks, and reports each problem with its location, for example
+The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. `--dry-run` also validates
+the config against the schema and reports each problem with its location, for example
 `Config schema error: export[0].bodies[2].rotation: 'angle' is a required property`. Unknown top-level keys are
-errors, except extension keys that start with `x-` (for example `x-defaults: &defaults` for YAML anchors). Unknown
-keys inside export items and macro sections are allowed.
+errors, except extension keys that start with `x-` (for example `x-defaults: &defaults` for YAML anchors).
+Export items and macro sections can contain unknown keys.
 
-For editor completion and validation (VS Code with the YAML extension, or any yaml-language-server client), add
-this first line to `.freecad_tools/config.yml`:
+For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
+client), add this first line to `.freecad_tools/config.yml`:
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json
 ```
 
-A top-level `$schema: <url>` key also works. To pin a version, replace `main` with a release tag that includes the
+A top-level `$schema: <url>` key also works. To pin a version, replace `main` with a release tag that has the
 schema.
+
+The keys of an export item for the 3MF export:
 
 ```yaml
 export:
@@ -1398,10 +1389,10 @@ export:
 
 ### 1. Automatic Exports with Git Hooks
 
-Setup automatic exports when you push to git.
+A pre-push hook runs the export when you push to git.
 
-Requirements for the hook (`language: script`: it runs `hooks/freecad-export` with the `python3` on your `PATH`,
-not in a pre-commit environment):
+The hook has `language: script`: it runs `hooks/freecad-export` with the `python3` on your `PATH`, not in a
+pre-commit environment. It needs:
 
 - FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
 - PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
@@ -1423,15 +1414,15 @@ git commit -m "Update antenna design"
 git push  # → Auto-exports to prints/
 ```
 
-Manual export hooks use the same config discovery order as the CLI, so projects using the unified
-`.freecad_tools/config.yml` do not need a legacy `.freecad_tools/export.yml` symlink:
+The manual export hook finds the config in the same order as the CLI. A project with the unified
+`.freecad_tools/config.yml` needs no legacy `.freecad_tools/export.yml` symlink:
 
 ```bash
 pre-commit run freecad-export-manual --hook-stage manual
 ```
 
-For consumer repos with `just`, Make, or shell wrappers, call the installed CLI directly when you need to pass
-an export item name:
+To pass an export item name from `just`, Make or a shell script in a consumer repository, call the
+installed CLI directly:
 
 ```just
 export name:
@@ -1439,7 +1430,7 @@ export name:
 ```
 
 `pre-commit run` accepts no extra arguments for a hook. To pass fixed arguments, set `args:` for the
-hook in `.pre-commit-config.yaml`; the hook forwards them to the exporter:
+hook in `.pre-commit-config.yaml`. The hook forwards them to the exporter:
 
 ```yaml
       - id: freecad-export-manual
@@ -1448,7 +1439,7 @@ hook in `.pre-commit-config.yaml`; the hook forwards them to the exporter:
 
 ### 2. Multiple Copies with Different Orientations
 
-Export the same body multiple times with different positions:
+The same body can appear several times, each with its own rotation and position:
 
 ```yaml
 export:
@@ -1478,23 +1469,23 @@ export:
 
 ### 3. Generate Parametric Variants
 
-Use FreeCAD macros to create multiple versions:
+FreeCAD macros create several versions of a design:
 
-1. In FreeCAD, run macro:
+1. In FreeCAD, run the macro:
    - `Macros > Execute > generate_variant_configs.py`
 
-2. Dialog appears asking for:
+2. A dialog asks for:
    - Parameter spreadsheet name
    - Parameter names and values
    - Number of variations
 
-3. Macro generates/updates `.freecad_tools/config.yml` under `macros.generate_variant_configs`
+3. The macro writes its settings to `.freecad_tools/config.yml` under `macros.generate_variant_configs`.
 
-4. Config is reused for consistent variations
+4. The next run uses the same settings, so the variants stay the same.
 
 **Using Configuration Files** (skip the dialog):
 
-Create `.freecad_tools/config.yml` manually:
+Write `.freecad_tools/config.yml` by hand:
 ```yaml
 macros:
   generate_variant_configs:
@@ -1517,62 +1508,61 @@ macros:
     enable_link_copy_on_change: true
 ```
 
-When the macro runs, it will load its section from this config automatically (or show the dialog if not found).
-The old `param1_name` / `param1_values` dialog-style keys are not supported; keep all variant parameters in the
+Each macro loads its section from this config. If the section does not exist, the macro shows the dialog.
+The old `param1_name` / `param1_values` keys are not supported. Put all variant parameters in the
 `parameters` list.
 
-The macro enables link copy-on-change by default so each array element can keep an independent selected configuration.
-Newly-created managed `CopyOnChangeGroup` objects are tagged with the array name; `cleanup_untagged_copy_groups` keeps
-one-time cleanup behavior for old untagged hidden groups from previous macro runs.
+`variant_array_assignment.py` turns on link copy-on-change by default, so each array element can keep its own
+selected configuration. The macro tags each `CopyOnChangeGroup` object that it creates with the array name.
+`cleanup_untagged_copy_groups` removes old hidden groups without a tag, from earlier macro runs, once.
 
 #### Zero-Setup Macro Workflow
 
-All FreeCAD macros in this project work **standalone** from the FreeCAD GUI without requiring:
-- Virtual environment activation
-- External pip packages
-- Setup beyond copying files
+All FreeCAD macros of this project run in the FreeCAD GUI without other setup. They need:
+- no virtual environment
+- no pip packages
+- no setup other than copying the files
 
 **How it works**:
-1. Copy macro file (e.g., `generate_variant_configs.py`) to your FreeCAD project
-2. Open FreeCAD and load your document
-3. Go to **Macros > Execute macro...** (or Macro menu > your macro)
-4. Select the macro and click Execute
-5. Dialog appears (or config is auto-loaded from `.freecad_tools/config.yml`)
-6. Your design is updated with variants/configurations
+1. Copy the macro file (for example `generate_variant_configs.py`) to your FreeCAD project.
+2. Open FreeCAD and load your document.
+3. Go to **Macros > Execute macro...** (or Macro menu > your macro).
+4. Select the macro and click Execute.
+5. The dialog appears, or the macro loads its settings from `.freecad_tools/config.yml`.
+6. The macro updates your design with the variants or configurations.
 
 **Why it works**:
-- Macros use only FreeCAD's built-in Python packages (PyYAML, PySide, stdlib)
-- No venv required - FreeCAD's Python includes everything needed
-- Config system auto-detects your project structure
-- Tested to work with FreeCAD 1.1.1 bundled Python
+- The macros use only the Python packages that FreeCAD includes (PyYAML, PySide, stdlib).
+- The macros find the config of your project themselves.
+- The macros are tested with the bundled Python of FreeCAD 1.1.1.
 
-**For power users** (batch automation):
-If you're processing multiple documents via scripts, you can invoke macros programmatically:
+**Batch automation**:
+To process several documents with scripts, start the macros from the command line:
 ```bash
 freecadcmd -c "exec(open('generate_variant_configs.py').read())"
 ```
 
 ### 4. Engrave Custom Text on Parts (Text Stamp Macro)
 
-Add personalized text engraving to your 3D parts with customizable font files, sizes, and pocket depth.
+The macro `text_stamp.py` engraves text on a part. You choose the font file, the size and the pocket depth.
 
 **Features**:
-- **Config-Driven**: All parameters stored in `.freecad_tools/config.yml`
-- **Interactive Dialog**: Choose font, size, depth, and text in a user-friendly dialog
-- **Face Selection**: Select which surface to engrave on
-- **Automatic Pocketing**: Creates pocket feature to engrave text
+- **Config**: `.freecad_tools/config.yml` stores all parameters
+- **Dialog**: you choose the font, size, depth and text
+- **Face selection**: you select the face to engrave
+- **Pocket**: the macro creates a pocket feature that engraves the text
 
 **Quick Start** (from FreeCAD GUI):
 
-1. Open your FreeCAD document
-2. Select a body and the face where you want to engrave
-3. Go to **Macros > Execute > text_stamp.py**
-4. Dialog appears with options:
+1. Open your FreeCAD document.
+2. Select a body and the face to engrave.
+3. Go to **Macros > Execute > text_stamp.py**.
+4. A dialog shows these options:
    - **Text to Engrave**: Enter the text to engrave
    - **Font File**: Choose a `.ttf` or `.otf` font file
    - **Size**: Font size in mm (default: 10mm)
    - **Depth**: Pocket depth in mm (default: 1mm)
-5. Click **OK** - text is engraved!
+5. Click **OK**. The macro engraves the text.
 
 **Configuration** (`.freecad_tools/config.yml`):
 
@@ -1588,18 +1578,17 @@ macros:
       version: "2.1"
 ```
 
-**Variable Substitution**: text entered in the dialog supports `{variable}` placeholders, applied before
-engraving. Built-in variables are always available: `{date}` (current date, `YYYY-MM-DD`), `{timestamp}`
-(current ISO timestamp), `{git_branch}`, and `{git_commit}` (short hash), plus any custom keys defined
-under `macros.text_stamp.substitutions` in the config above. The dialog's "Text to Engrave" field shows a
-help hint listing the available variables, and a live preview updates as you type. For example, with the
-config shown above, entering `{project_name} v{version}` engraves `MyAntenna v2.1`, and `Made {date}`
-engraves something like `Made 2026-07-06`. Unknown/undefined `{variable}` tokens are left in the text as
-literal placeholders (e.g. `{typo}` stays `{typo}`) rather than raising an error.
+**Variable Substitution**: the text in the dialog can contain `{variable}` placeholders. The macro replaces
+them before it engraves. These variables always exist: `{date}` (current date, `YYYY-MM-DD`), `{timestamp}`
+(current ISO timestamp), `{git_branch}` and `{git_commit}` (short hash). You can add keys under
+`macros.text_stamp.substitutions` in the config above. The "Text to Engrave" field shows a hint with the
+available variables, and a preview that updates as you type. With the config above, `{project_name} v{version}`
+engraves `MyAntenna v2.1`, and `Made {date}` engraves text such as `Made 2026-07-06`. An unknown `{variable}`
+stays in the text as it is (`{typo}` stays `{typo}`) and gives no error.
 
 ### 5. Template Metadata Merging
 
-When you specify both a template and metadata in your config, they are merged:
+If the config sets both `template` and `metadata`, the export merges them:
 
 ```yaml
 export:
@@ -1614,16 +1603,15 @@ export:
 ```
 
 **How merging works**:
-1. Template 3MF metadata is read (e.g., `PrinterName`, `MaterialProfile`)
-2. Your export metadata is merged on top
-3. Export values take precedence over template values for the same key
-4. Result contains both template and export metadata
+1. The export reads the metadata of the template 3MF (for example `PrinterName`, `MaterialProfile`).
+2. It adds your export metadata. For a key in both, the export value wins.
+3. The result contains the template metadata and the export metadata.
 
 **Creating a Template**:
-1. Configure your printer settings in PrusaSlicer
-2. Export/save as `template_print_settings.3mf`
-3. Reference in config with `template:` key
-4. Keep one template per printer setup (e.g., `template_prusa_mk3s.3mf`)
+1. Set up your printer settings in PrusaSlicer.
+2. Save the project as `template_print_settings.3mf`.
+3. Set the `template:` key in the config to this file.
+4. Keep one template per printer setup (for example `template_prusa_mk3s.3mf`).
 
 ---
 
@@ -1675,7 +1663,7 @@ freecad_tools/
 pip install freecad-tools
 ```
 
-This installs the `freecad-export` command globally:
+This installs the `freecad-export` command:
 
 ```bash
 freecad-export --help
@@ -1690,7 +1678,7 @@ freecad-export path/to/config.yml
    cd freecad_tools
    ```
 
-2. **Create virtual environment and install dependencies**:
+2. **Create a virtual environment and install the dependencies**:
    ```bash
    uv sync
    ```
@@ -1702,7 +1690,7 @@ freecad-export path/to/config.yml
    pip install -e .
    ```
 
-3. **Verify installation**:
+3. **Check the installation**:
    ```bash
    freecad-export --help
    # Or run directly:
@@ -1714,13 +1702,13 @@ freecad-export path/to/config.yml
 - **Python**: 3.10 or higher
 - **FreeCAD**: v0.20+ (v1.0+ required for Assembly BOM features)
 - **OS**: macOS, Linux, or Windows
-- **Dependencies**: PyYAML, lib3mf, pypdf, reportlab (auto-installed via `uv sync`)
+- **Dependencies**: PyYAML, lib3mf, pypdf, reportlab, jsonschema (`uv sync` installs them)
 
 ---
 
 ## Macro Helper API
 
-For macro developers, `macro_helper.py` provides utilities:
+`macro_helper.py` has functions for macro developers:
 
 ### Dialog Configuration
 ```python
@@ -1745,6 +1733,9 @@ from macro_helper import find_exportable_bodies
 bodies = find_exportable_bodies(doc)  # Bodies with ExportTo3MF=True
 ```
 
+`find_exportable_bodies` returns the Labels of the bodies (`PartDesign::Body` and `Part::Feature` objects).
+If no body has `ExportTo3MF=True`, it returns the Labels of all bodies of the document.
+
 ### Configuration File Management
 ```python
 from macro_helper import load_or_prompt_config
@@ -1760,7 +1751,7 @@ config = load_or_prompt_config(
 ```python
 from macro_helper import get_body_property, set_body_property
 export_flag = get_body_property(obj, "ExportTo3MF")
-set_body_property(obj, "ExportTo3MF", True, property_type="App::Bool")
+set_body_property(obj, "ExportTo3MF", True, property_type="PropertyBool")
 ```
 
 ---
@@ -1769,7 +1760,7 @@ set_body_property(obj, "ExportTo3MF", True, property_type="App::Bool")
 
 ### Diagnosing setup issues
 
-Run this first. It only reads the environment and changes nothing:
+Run this first. It reads the environment and changes nothing:
 
 ```bash
 freecad-export --doctor                       # or: python3 tools/export.py --doctor
@@ -1782,12 +1773,16 @@ the slicers and the config file. Each check prints `ok`, `warn` or `missing`, wh
 The JSON output is a list of objects with `name`, `status`, `detail` and `hint`.
 
 The exit code is 1 if any check is `missing`. Python and `freecadcmd` are always required. With a config,
-`lib3mf` is required, the GUI binary is required if an item uses `techdraw` or `screenshots`, and each
-enabled slicer is required unless it has `dry_run: true` or `run_after_export: false`. Without a config these are only warnings, and a missing config is a warning too.
+these are also required:
+- the `lib3mf` module
+- the GUI binary, if an item uses `techdraw` or `screenshots`
+- each enabled slicer, unless it has `dry_run: true` or `run_after_export: false`
+
+Without a config, these checks only give warnings. A missing config is also a warning.
 
 ### "FreeCAD not found"
 
-The tool can't find your FreeCAD installation:
+The tool cannot find your FreeCAD installation. Check where FreeCAD is:
 
 **macOS**:
 ```bash
@@ -1805,27 +1800,32 @@ which freecadcmd
 where freecadcmd.exe
 ```
 
-Search order: `FREECAD_CMD` env var, then the standard install locations (macOS app bundle, `/opt/freecad`,
-`/usr/bin`, `/usr/local/bin`; on Windows `%PROGRAMFILES%\FreeCAD*\bin` and `%LOCALAPPDATA%\Programs\FreeCAD*\bin`),
-then `freecadcmd` on `PATH`. For a non-standard install, point the env vars at the binaries:
+The tool searches in this order:
+1. The `FREECAD_CMD` env var.
+2. The standard install locations: the macOS app bundle, `/opt/freecad`, `/usr/bin`, `/usr/local/bin`. On
+   Windows: `%PROGRAMFILES%\FreeCAD*\bin` and `%LOCALAPPDATA%\Programs\FreeCAD*\bin`.
+3. `freecadcmd` on `PATH`.
+
+For an install in another location, set the env vars to the binaries:
 
 ```bash
 export FREECAD_CMD=/path/to/freecadcmd          # 3MF export
 export FREECAD_GUI_BINARY=/path/to/FreeCAD      # TechDraw PDF + screenshots
 ```
 
-Slicers are found on `PATH` or in their default install locations; set `slicer.binary` in the config to override.
+The tool finds slicers on `PATH` or in their default install locations. To use another binary, set
+`slicer.binary` in the config.
 
 ### "Body not found" error
 
-A body in `bodies` does not exist in the source document, has no shape, or cannot be exported. The export
-fails with a non-zero exit code and writes no 3MF file for that item (a 3MF of that item from an earlier run
-is removed). An empty body (null shape) counts as "no shape". The error names the export item, the
-source file and the body, and lists the available bodies as `Label (Name)`. `--dry-run` reports the same
-error for every wrong name of all items in one run.
+The error looks like this: `Export item 'X': body 'Y' not found in '<file>'` (or `has no shape`). A body
+in `bodies` does not exist in the source document, has no shape, or cannot be exported. An empty body (null
+shape) counts as "no shape". The export exits with a non-zero code and writes no 3MF file for that item. It
+also removes a 3MF file of that item from an earlier run. The log then lists the available bodies as
+`Label (Name)`. `--dry-run` reports every wrong name of all items in one run.
 
-**Solution**: Use the Name or the Label from the error's list of available bodies (Name is matched first,
-then Label). In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
+**Solution**: use the Name or the Label from the list of available bodies. The export matches the Name first,
+then the Label. In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
 
 ### "3MF file not created"
 
@@ -1836,34 +1836,15 @@ cat fc_export.log
 ```
 
 **Common issues**:
-- Invalid FreeCAD file path
-- Body has no shape/geometry
-- Permissions issue with output directory
+- The path of the FreeCAD file is wrong. A corrupt or unreadable `.FCStd` file gives the error
+  "corrupt or not a readable FCStd file" or "cannot read (permission denied)".
+- A body has no shape (see ["Body not found" error](#body-not-found-error)).
+- The output directory is not writable.
 
 ### STL files too large
 
-Adjust tessellation (mesh quality):
-
-The tool auto-calculates based on object size (0.1% of max dimension). For finer control, create an issue on GitHub.
-
----
-
-## Features Comparison
-
-| Feature | Basic | Advanced |
-|---------|-------|----------|
-| Export to 3MF | ✅ | ✅ |
-| Multiple bodies | ✅ | ✅ |
-| **Body rotation** | ❌ | ✅ |
-| **Body positioning** | ❌ | ✅ |
-| **Metadata embedding** | ❌ | ✅ |
-| **TechDraw export** | ❌ | ✅ |
-| **Bill of Materials** | ❌ | ✅ |
-| **Git integration** | ❌ | ✅ |
-| **Body marking** | ❌ | ✅ |
-| **Auto-export hooks** | ❌ | ✅ |
-| **Template support** | ❌ | ✅ |
-| Keep STL files | ❌ | ✅ |
+The mesh quality (tessellation) follows the object size: the tolerance is 0.1% of the largest dimension.
+The config has no setting for it. To ask for one, open an issue on GitHub.
 
 ---
 
@@ -1909,28 +1890,26 @@ export:
 
 ### Git Hook Example
 
-Once configured, exports happen automatically:
+After the setup in [1. Automatic Exports with Git Hooks](#1-automatic-exports-with-git-hooks), each push
+runs the export. pre-commit shows the hook by its name:
 
 ```bash
 $ git push
-Auto-exporting antenna design...
-✓ Created antenna.3mf (2.4 MB)
-✓ Embedded metadata (GitCommit: abc1234, GitBranch: main)
-✓ Ready for printing in PrusaSlicer
+FreeCAD 3MF Export.......................................................Passed
 ```
 
 ---
 
 ## Tips & Best Practices
 
-1. **Use body Labels**, not Names
-   - Names: "Body", "Body002" (auto-generated, change when bodies reorder)
-   - Labels: "Feed", "Cover" (user-friendly, stable)
+1. **Use body Labels** in the config
+   - Names: "Body", "Body002". FreeCAD generates them, and you cannot change them.
+   - Labels: "Feed", "Cover". You choose them, so the config is easier to read.
+   - The export matches the Name first, then the Label.
 
 2. **Commit your exports**
-   - Keep printed 3MF files in version control
-   - Track which version was printed
-   - Revert to previous version if needed
+   - Keep the printed 3MF files in version control.
+   - You can then see which version you printed, and go back to an earlier version.
 
 3. **Use metadata for traceability**
    ```yaml
@@ -1941,38 +1920,17 @@ Auto-exporting antenna design...
    ```
 
 4. **Test rotations in FreeCAD first**
-   - Rotate the body manually in FreeCAD
-   - Note the rotation angles
-   - Use in config
+   - Rotate the body by hand in FreeCAD.
+   - Write down the rotation angles.
+   - Use them in the config.
 
-5. **Keep a template 3MF**
-   - Export once from PrusaSlicer with ideal settings
-   - Save as `template_print_settings.3mf`
-   - Reference in config to preserve settings
-
----
-
-## Next Steps
-
-### Try These Examples
-
-1. **Basic Export**: Copy example config, run export
-2. **Add Rotation**: Add rotation to one body
-3. **Add Metadata**: Include project info
-4. **Setup Git Hooks**: Automate on push
-5. **Multiple Variants**: Export 3-4 design versions
-
-### Learn More
-
-- **`CHANGELOG.md`**: What's new in each version
-- **`examples/`**: Sample files to copy from
-- **Issues on GitHub**: Ask questions or report bugs
+5. **Keep a template 3MF**: see [5. Template Metadata Merging](#5-template-metadata-merging).
 
 ---
 
 ## Testing
 
-The project has comprehensive unit and integration tests.
+The project has unit tests and integration tests.
 
 ### Running Tests
 
@@ -1995,13 +1953,6 @@ make test-integration
 /FreeCAD.app/Contents/Resources/bin/freecadcmd -c "import sys; sys.path.insert(0, 'tests'); sys.path.insert(0, 'tools'); import pytest; pytest.main(['-v', 'tests/test_fc_export_integration.py'])"
 ```
 
-**All Tests**:
-```bash
-make test-unit   # Unit tests only
-make test-integration  # Integration tests only
-make test-all     # Both unit and integration tests
-```
-
 ### Makefile Targets
 
 | Target | Description | Requires FreeCAD |
@@ -2011,11 +1962,13 @@ make test-all     # Both unit and integration tests
 | `test-integration` | Integration tests only | Yes |
 | `test-all` | Unit + integration | Yes |
 
-**Note**: Integration tests run via FreeCAD's Python (`freecadcmd`) and test actual FreeCAD document interactions. They mock the lib3mf subprocess calls, so lib3mf only needs to be installed in your venv, not in FreeCAD's Python.
+**Note**: the integration tests run in the Python of FreeCAD (`freecadcmd`) and use real FreeCAD documents.
+They mock the lib3mf subprocess calls, so lib3mf must be installed only in your venv, not in the Python of
+FreeCAD.
 
 ### Coverage Reports
 
-Generate HTML coverage reports for visual inspection:
+To get an HTML coverage report:
 
 ```bash
 # Unit tests with HTML coverage report
@@ -2025,18 +1978,18 @@ python3 -m pytest tests/ --ignore=tests/test_fc_export_integration.py --cov=tool
 open htmlcov/index.html
 ```
 
-The `htmlcov/` directory contains interactive coverage reports and is git-ignored.
+Git ignores the `htmlcov/` directory.
 
 ### Writing New Tests
 
-- Add **unit tests** in `tests/` for pure Python logic (no FreeCAD)
-- Add **integration tests** in `tests/test_fc_export_integration.py` for FreeCAD-dependent code
-- Use `@skip_if_no_freecad` decorator for tests requiring FreeCAD
-- See `tests/conftest.py` for shared fixtures
+- Add **unit tests** in `tests/` for pure Python logic (no FreeCAD). `tests/conftest.py` replaces the FreeCAD
+  modules with mocks when the tests do not run in the Python of FreeCAD, and has the shared fixtures.
+- Add **integration tests** in `tests/test_fc_export_integration.py` for code that needs FreeCAD. Mark each
+  test with `@skip_if_no_freecad`, which that file defines (`pytest.mark.skipif` when FreeCAD is only a mock).
 
 ### Quality Metrics
 
-After each export, quality metrics are automatically collected and logged:
+After each export, the export logs these quality metrics:
 
 | Metric | Description |
 |--------|-------------|
@@ -2046,7 +1999,7 @@ After each export, quality metrics are automatically collected and logged:
 | 3MF Output Size | Size of generated 3MF file |
 | Per-Body Metrics | Vertex/triangle counts per body (in debug logs) |
 
-The metrics are logged at INFO level after successful exports:
+After a successful export, the log shows them at INFO level:
 ```
 Quality Metrics: 15420 vertices, 30840 triangles, 123456 bytes STL input, 98765 bytes 3MF output
 ```
@@ -2055,7 +2008,7 @@ Quality Metrics: 15420 vertices, 30840 triangles, 123456 bytes STL input, 98765 
 
 ## Release Validation
 
-Before tagging a release, run the release readiness checker to verify your project is in a consistent state:
+Before you tag a release, run the release readiness checker:
 
 ```bash
 # Quick summary (JSON)
@@ -2071,13 +2024,16 @@ python3 tools/release_validator.py --check all
 python3 tools/release_validator.py --checksums README.md CHANGELOG.md pyproject.toml
 ```
 
-The `--summary` flag validates:
-- **Version** — `pyproject.toml` has a version set
-- **Changelog** — `CHANGELOG.md` has an entry matching the version
-- **Unreleased section** — `CHANGELOG.md` has an `[Unreleased]` section for future changes
-- **Tests** — all unit tests pass
+The `--summary` flag checks:
+- **Version**: `pyproject.toml` has a version
+- **Changelog**: `CHANGELOG.md` has an entry for the version
+- **Unreleased section**: `CHANGELOG.md` has an `[Unreleased]` section
+- **Tests**: all unit tests pass
 
-The release workflows use these same checks as gates — a tagged release will fail if any check doesn't pass.
+No workflow runs these checks. The release workflows do not stop a tagged release when a check fails, so
+run the checker by hand before you tag. `just release-check` runs another script,
+`scripts/release_validator.sh`, which checks that the version and license agree in `package.xml`,
+`pyproject.toml` and the macros.
 
 ---
 
@@ -2085,15 +2041,15 @@ The release workflows use these same checks as gates — a tagged release will f
 
 ### Questions?
 
-1. Review examples in `examples/` directory
-2. Check `CHANGELOG.md` for recent changes
-3. Check `TODO.md` for planned features
-4. Open an issue on GitHub
+1. Look at the examples in the `examples/` directory.
+2. Read `CHANGELOG.md` for recent changes.
+3. Read `TODO.md`: it links to the GitHub Issues with the planned features.
+4. Open an issue on GitHub.
 
 ### Found a Bug?
 
-1. Note the error message
-2. Check `fc_export.log` for details
+1. Write down the error message.
+2. Read `fc_export.log` for details.
 3. Open an issue with:
    - OS and FreeCAD version
    - Your config file
@@ -2102,16 +2058,10 @@ The release workflows use these same checks as gates — a tagged release will f
 
 ### Want to Contribute?
 
-See `AGENTS.md` for development guidelines.
+See `AGENTS.md` for the development rules.
 
 ---
 
 ## Version History
 
-See `CHANGELOG.md` for complete release history.
-
----
-
-**Happy Printing! 🖨️**
-
-Made with ❤️ for the FreeCAD and 3D printing community.
+See `CHANGELOG.md`.
