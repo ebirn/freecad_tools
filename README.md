@@ -1232,6 +1232,43 @@ ClipCross,4,,"PETG, printed"
 
 ---
 
+### 10. Bodies from Several Documents
+
+Put bodies from more than one FCStd file into one 3MF file. `documents` lists the other files, each with its
+own `bodies` list:
+
+```yaml
+export:
+  - name: Kit
+    source: examples/example.FCStd
+    body_source: config
+    bodies:
+      - Body                              # Cube
+    documents:
+      - source: examples/example_properties.FCStd
+        bodies:
+          - Body001                       # Ball
+          - body: Body003                 # Angles
+            position: [60, 0, 0]
+```
+
+- The 3MF file holds the bodies of `source` first, then the bodies of each document in the order of the list.
+  A relative `documents[].source` resolves like `source`.
+- Each document needs a `bodies` list. A body is a Name or Label, or a mapping with `body`, `rotation` and
+  `position`, as in `bodies`. A body can be listed more than once. A document entry has only `source` and
+  `bodies`: put `rotation` and `position` on each body.
+- `plate` checks the bodies of all documents together. `template`, `metadata`, `keep_stl`, `output_root` and
+  the slicer work as for one document.
+- TechDraw, screenshots and BOM use the `source` document only.
+- The names in `bodies` must be in `source`. A name that only another document has is a missing body.
+- The object names in the 3MF come from the body Labels. Two exported bodies with the same Label fail the
+  item. Rename one of them in FreeCAD. Other objects with the same Label are no problem.
+- The export and `--dry-run` fail with the item name, the document and the body if a document does not exist,
+  is corrupt, or is listed twice (also through a symlink), if a body is missing or malformed, or if two
+  exported bodies have the same Label.
+
+---
+
 ## Full Configuration Reference
 
 ### Top-Level Configuration
@@ -1451,6 +1488,11 @@ export:
         position: [10, 0, 0]
     # OR leave empty to use marked bodies:
     # bodies: []
+
+    # Bodies from other FCStd files, in the same 3MF (optional, see "Bodies from Several Documents")
+    documents:
+      - source: OtherPart.FCStd           # Required: FreeCAD file path
+        bodies: [Lid]                     # Required: at least one body, same format as bodies
 
     # Output location (optional, defaults to prints/{name}.3mf)
     output: prints/MyExport.3mf

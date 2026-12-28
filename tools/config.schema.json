@@ -83,6 +83,20 @@
         "source": {"type": "string", "description": "FreeCAD .FCStd file."},
         "body_source": {"enum": ["config", "properties", null]},
         "bodies": {"type": ["array", "null"], "items": {"$ref": "#/$defs/bodySpec"}},
+        "documents": {
+          "description": "More FCStd documents whose bodies go into the same 3MF, after the bodies of source.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["source", "bodies"],
+            "additionalProperties": false,
+            "properties": {
+              "source": {"type": "string", "description": "FreeCAD .FCStd file."},
+              "bodies": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/bodySpec"}}
+            }
+          }
+        },
         "output": {"type": ["string", "null"]},
         "template": {"type": ["string", "null"]},
         "keep_stl": {"type": ["boolean", "null"]},

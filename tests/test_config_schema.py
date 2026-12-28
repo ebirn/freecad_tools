@@ -141,6 +141,29 @@ def test_accepts_plate():
     assert not _errors(config)
 
 
+def test_accepts_documents():
+    documents = [{"source": "b.FCStd", "bodies": ["Lid", {"body": "Clip", "position": [10, 0, 0]}]}]
+    assert not _errors(_valid_item(documents=documents))
+
+
+@pytest.mark.parametrize(
+    "documents",
+    [
+        [],
+        "b.FCStd",
+        [{"source": "b.FCStd"}],
+        [{"bodies": ["Lid"]}],
+        [{"source": "b.FCStd", "bodies": []}],
+        [{"source": "b.FCStd", "bodies": ["Lid"], "output": "x.3mf"}],
+        [{"source": "b.FCStd", "bodies": [{"body": "Lid", "rotation": [0, 45]}]}],
+    ],
+)
+def test_rejects_malformed_documents(documents):
+    errors = _errors(_valid_item(documents=documents))
+    assert errors
+    assert all(list(e.absolute_path)[:3] == ["export", 0, "documents"] for e in errors)
+
+
 def test_validate_config_schema_reports_yaml_path(tmp_path):
     config_file = tmp_path / "config.yml"
     config_file.write_text(
