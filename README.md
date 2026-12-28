@@ -402,7 +402,20 @@ Result (under the output root):
 - `printables/<title>/printables_metadata.json` - your keys plus the staged `files` and `images` lists
 - `printables/<title>.zip` - the same content as one archive
 
-The command fails if a pattern matches no files or two files have the same name.
+- `printables/<title>/description.html` and `description.txt` cover headings (`#` to `###`), `-`/`*` and
+  numbered lists, `**bold**`, `*italic*`, `` `code` `` and fenced code blocks. Not converted (kept as plain text):
+  nested lists, tables, links, images, `####` and deeper headings.
+
+The command fails, and changes nothing on disk, if:
+- a pattern matches no files, two files have the same name, or a pattern is absolute or contains `..`
+- `output_dir` is absolute, contains `..` or is the output root itself
+- `<output_dir>/<title>/` or `<output_dir>/<title>.zip` exists but was not made by this command
+  (it only replaces a folder that contains `printables_metadata.json`)
+- the section contains `images`, `description_html` or `description_text` (these keys are generated)
+
+Files under `output_dir` are never collected, so a package does not contain an earlier package.
+`--printables` cannot be combined with `--dry-run`, `--name`, `--list-exports`, `--gui-only` or
+`--screenshots-only`. The pre-commit hook does not run it.
 
 Manual upload on printables.com:
 1. Click **Upload model**. Drag in the files from `files/` (3MF/STL as model files, PDF and CSV as other files).

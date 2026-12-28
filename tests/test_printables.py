@@ -2,6 +2,7 @@
 """Unit tests for tools/printables.py (Printables upload package, preparation only)."""
 
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -66,6 +67,10 @@ def _project(tmp_path, printables_section, output_root=None):
     return config_file
 
 
+def _rewrite_section(config_file, section):
+    config_file.write_text(json.dumps({"export": [], "printables": section}), encoding="utf-8")
+
+
 SECTION = {
     "title": "Example Part",
     "summary": "A test part",
@@ -123,6 +128,7 @@ class TestBuildPackage:
         stale = tmp_path / "printables" / "Example_Part" / "files" / "old.stl"
         stale.parent.mkdir(parents=True)
         stale.write_bytes(b"old")
+        (stale.parent.parent / "printables_metadata.json").write_text("{}", encoding="utf-8")
 
         printables.build_package(config_file, tmp_path)
 
@@ -189,3 +195,148 @@ class TestExportCliPrintables:
     def test_no_config_file(self, tmp_path):
         with pytest.raises(ValueError, match="no config file"):
             printables.build_package(None, tmp_path)
+
+
+class TestReviewFixes:
+    """Regression tests for the PR #69 review findings."""
+
+    @pytest.mark.parametrize("output_dir", ["/abs/dir", "../up", "a/../../up", ".", "a/..", None, 5])
+    def test_rejects_unsafe_or_invalid_output_dir(self, tmp_path, output_dir):
+        config_file = _project(tmp_path, dict(SECTION, output_dir=output_dir))
+
+        with pytest.raises(ValueError, match="output_dir"):
+            printables.build_package(config_file, tmp_path)
+
+    def test_refuses_to_delete_foreign_folder(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION, title="src", output_dir="tools"))
+        keep = tmp_path / "tools" / "src" / "keep.py"
+        keep.parent.mkdir(parents=True)
+        keep.write_text("code", encoding="utf-8")
+
+        with pytest.raises(ValueError, match=re.escape(str(keep.parent))):
+            printables.build_package(config_file, tmp_path)
+
+        assert keep.read_text(encoding="utf-8") == "code"
+
+    def test_refuses_to_overwrite_foreign_archive(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION, title="bom", output_dir="upload"))
+        foreign = tmp_path / "upload" / "bom.zip"
+        foreign.parent.mkdir()
+        foreign.write_bytes(b"user data")
+
+        with pytest.raises(ValueError, match="bom.zip"):
+            printables.build_package(config_file, tmp_path)
+
+        assert foreign.read_bytes() == b"user data"
+
+    def test_package_does_not_feed_itself(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION, files=["**/*"]))
+
+        printables.build_package(config_file, tmp_path)
+        archive = printables.build_package(config_file, tmp_path)
+
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+        assert "files/Example_Part.zip" not in names
+        assert "files/part.3mf" in names
+        assert not any(name.startswith("files/printables_metadata") for name in names)
+
+    def test_pattern_matching_only_own_output_counts_as_no_match(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION))
+        printables.build_package(config_file, tmp_path)
+        _rewrite_section(config_file, dict(SECTION, files=["printables/*.zip"]))
+
+        with pytest.raises(ValueError, match="matched no files"):
+            printables.build_package(config_file, tmp_path)
+
+    @pytest.mark.parametrize("pattern", ["../*.txt", "docs/../../*", "/etc/*", 123])
+    def test_rejects_unsafe_or_invalid_patterns(self, tmp_path, pattern):
+        config_file = _project(tmp_path, dict(SECTION, files=[pattern]))
+
+        with pytest.raises(ValueError, match="files"):
+            printables.build_package(config_file, tmp_path)
+
+    @pytest.mark.parametrize(("key", "value"), [("title", 123), ("description", 5)])
+    def test_rejects_non_string_values(self, tmp_path, key, value):
+        config_file = _project(tmp_path, dict(SECTION, **{key: value}))
+
+        with pytest.raises(ValueError, match=key):
+            printables.build_package(config_file, tmp_path)
+
+    def test_yaml_date_in_metadata_is_written_as_string(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION))
+        config_file.write_text(
+            config_file.read_text(encoding="utf-8").replace('"summary"', '"published": 2026-01-01, "summary"'),
+            encoding="utf-8",
+        )
+
+        printables.build_package(config_file, tmp_path)
+
+        metadata = json.loads((tmp_path / "printables" / "Example_Part" / "printables_metadata.json").read_text())
+        assert metadata["published"] == "2026-01-01"
+
+    def test_invalid_config_keeps_previous_package(self, tmp_path):
+        config_file = _project(tmp_path, dict(SECTION))
+        archive = printables.build_package(config_file, tmp_path)
+        _rewrite_section(config_file, dict(SECTION, files=[123]))
+
+        with pytest.raises(ValueError):
+            printables.build_package(config_file, tmp_path)
+
+        assert archive.exists()
+        assert (tmp_path / "printables" / "Example_Part" / "printables_metadata.json").exists()
+
+    @pytest.mark.parametrize("key", ["images", "description_html", "description_text"])
+    def test_rejects_user_keys_that_collide_with_generated_keys(self, tmp_path, key):
+        config_file = _project(tmp_path, dict(SECTION, **{key: "mine"}))
+
+        with pytest.raises(ValueError, match=key):
+            printables.build_package(config_file, tmp_path)
+
+    def test_star_inside_words_is_not_emphasis(self):
+        md = "Use M3*8 screws and M4*10 bolts."
+
+        assert printables.markdown_to_html(md) == "<p>Use M3*8 screws and M4*10 bolts.</p>\n"
+        assert printables.markdown_to_text(md) == "Use M3*8 screws and M4*10 bolts.\n"
+
+    def test_no_markup_inside_inline_code(self):
+        md = "Run `a*b*c **x**` now"
+
+        assert printables.markdown_to_html(md) == "<p>Run <code>a*b*c **x**</code> now</p>\n"
+        assert printables.markdown_to_text(md) == "Run a*b*c **x** now\n"
+
+    def test_fenced_code_block_is_verbatim(self):
+        md = "Intro\n\n```\n# not a heading\n- not a list\n\n  a < b\n```\nAfter"
+
+        html_out = printables.markdown_to_html(md)
+        text_out = printables.markdown_to_text(md)
+
+        assert "<pre><code># not a heading\n- not a list\n\n  a &lt; b</code></pre>" in html_out
+        assert "<h1>" not in html_out and "<ul>" not in html_out
+        assert "<p>After</p>" in html_out
+        assert "# not a heading\n- not a list\n\n  a < b\nAfter" in text_out
+        assert "```" not in text_out
+
+
+class TestExportCliPrintablesConflicts:
+    @pytest.mark.parametrize(
+        "flag", [["--dry-run"], ["--name", "x"], ["--list-exports"], ["--gui-only"], ["--screenshots-only"]]
+    )
+    def test_printables_rejects_export_mode_flags(self, flag):
+        with (
+            patch.object(sys, "argv", ["export.py", "--printables", *flag]),
+            patch("sys.exit", side_effect=SystemExit) as mock_exit,
+            pytest.raises(SystemExit),
+        ):
+            export_cli.parse_args()
+
+        mock_exit.assert_called_once_with(2)
+
+    def test_printables_module_comes_from_same_folder_as_export(self):
+        assert Path(export_cli.printables.__file__).parent == Path(export_cli.__file__).parent
+
+    def test_package_import_uses_relative_sibling(self):
+        import importlib
+
+        module = importlib.import_module("tools.export")
+        assert Path(module.printables.__file__).parent == Path(module.__file__).parent

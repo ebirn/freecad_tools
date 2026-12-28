@@ -22,10 +22,11 @@ from pathlib import Path
 
 import yaml
 
-try:
-    from tools import printables
-except ImportError:  # run as a script: tools/ is on sys.path
-    import printables
+# Import the sibling module from this file's own folder, never another installed `tools` package.
+if __package__:
+    from . import printables
+else:  # run as a script: tools/ is sys.path[0]
+    import printables  # pylint: disable=import-error
 
 
 def get_config_candidates():
@@ -120,7 +121,12 @@ def parse_args():
         action="store_true",
         help="Build the Printables upload package from existing outputs (config 'printables' section)",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.printables and (args.dry_run or args.name or args.list_exports or args.gui_only or args.screenshots_only):
+        parser.error(
+            "--printables cannot be combined with --dry-run, --name, --list-exports, --gui-only or --screenshots-only"
+        )
+    return args
 
 
 def main():
