@@ -314,6 +314,13 @@ Get feedback from the operator before continuing.
 ### Environment
 - **Virtual Environment**: Created with `uv` in `.venv/`
 - **FreeCAD**: External tool, invoked via `/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd` (macOS) or system `freecadcmd`
+- **Binary discovery**: all search paths for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer live in
+  `tools/binary_discovery.py` (stdlib only, unit-tested in `tests/test_binary_discovery.py`). Env overrides
+  `FREECAD_CMD` / `FREECAD_GUI_BINARY` (only if they name an executable file) and the `slicer.binary`
+  config key win over auto-discovery.
+- **Windows**: discovery searches `%PROGRAMFILES%\FreeCAD*\bin`, `%LOCALAPPDATA%\Programs\FreeCAD*\bin`,
+  `%PROGRAMFILES%\Prusa3D\PrusaSlicer` and `%PROGRAMFILES%\OrcaSlicer` (only when `os.name == "nt"`). This is
+  unit-tested only; no Windows CI runner exercises a real export, so treat Windows as untested.
 
 **IMPORTANT**: NEVER modify FreeCAD's embedded Python environment (`/Applications/FreeCAD.app/.../bin/python`).
 - FreeCAD's Python is managed by the FreeCAD application and has its own dependencies

@@ -1646,6 +1646,17 @@ which freecadcmd
 where freecadcmd.exe
 ```
 
+Search order: `FREECAD_CMD` env var, then the standard install locations (macOS app bundle, `/opt/freecad`,
+`/usr/bin`, `/usr/local/bin`; on Windows `%PROGRAMFILES%\FreeCAD*\bin` and `%LOCALAPPDATA%\Programs\FreeCAD*\bin`),
+then `freecadcmd` on `PATH`. For a non-standard install, point the env vars at the binaries:
+
+```bash
+export FREECAD_CMD=/path/to/freecadcmd          # 3MF export
+export FREECAD_GUI_BINARY=/path/to/FreeCAD      # TechDraw PDF + screenshots
+```
+
+Slicers are found on `PATH` or in their default install locations; set `slicer.binary` in the config to override.
+
 ### "Body not found" error
 
 A body in `bodies` does not exist in the source document, has no shape, or cannot be exported. The export

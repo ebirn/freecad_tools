@@ -23,14 +23,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - JSON Schema for `.freecad_tools/config.yml` (`tools/config.schema.json`, shipped in the wheel). `--dry-run` now
   also validates the config against it and reports errors with their location (`export[0].body_source: ...`).
   Adds the `jsonschema` runtime dependency. README explains how to reference the schema from editors.
+- Binary discovery for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer now lives in
+  `tools/binary_discovery.py` with unit tests for search order and overrides. The `FREECAD_CMD` env var now
+  overrides `freecadcmd` discovery, and Windows install locations are searched when running on Windows.
 
 ### Changed
 
 - `--dry-run` now fails on unknown top-level config keys (`x-` extension keys are allowed) and on the removed
   `macros.generate_variant_configs.param1_name`/`param1_values` keys, which generate nothing since v0.6.0.
-
-### Changed
-
 - `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
   created it as a normal release. GitHub no longer shows it as "Latest", so `/releases/latest` links in a
   repository with only a nightly stop working.
