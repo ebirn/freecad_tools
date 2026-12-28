@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Optional `plate: {size: [x, y]}` on an export item: the export and `--dry-run` fail before the 3MF file is
+  written if a part lies outside the bed in X/Y after rotation and position, or if two parts share volume.
+  All problems are reported in one run, with the part names and the distance over the edge or the shared
+  volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
+  README now says correctly that `rotation` turns a body around the document origin with the fixed document
+  axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
+
 ### Changed
 
 - A body in `bodies` that does not exist, has no shape or cannot be exported is now an error: the export exits

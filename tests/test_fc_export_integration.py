@@ -749,5 +749,141 @@ class TestCorruptFcstdIntegration:
         assert "corrupt" in text and "cut8300.FCStd" in text
 
 
+def _read_3mf_bboxes(path):
+    """Return {object name: (xmin, xmax, ymin, ymax, zmin, zmax)} of the build items in a 3MF file."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    with zipfile.ZipFile(path) as archive:
+        root = ET.fromstring(archive.read("3D/3dmodel.model"))
+    objects = {}
+    for obj in root.findall("m:resources/m:object", ns):
+        verts = [
+            [float(v.get(axis)) for axis in ("x", "y", "z")] for v in obj.findall("m:mesh/m:vertices/m:vertex", ns)
+        ]
+        objects[obj.get("id")] = (obj.get("name"), verts)
+    result = {}
+    for item in root.findall("m:build/m:item", ns):
+        name, verts = objects[item.get("objectid")]
+        m = [float(v) for v in item.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()]
+        # 3MF row-vector convention: p' = p * M, with M rows m[0:3], m[3:6], m[6:9] and translation m[9:12]
+        moved = [[p[0] * m[j] + p[1] * m[3 + j] + p[2] * m[6 + j] + m[9 + j] for j in range(3)] for p in verts]
+        result[name] = tuple(f(c[k] for c in moved) for k in range(3) for f in (min, max))
+    return result
+
+
+class TestPlateCheckIntegration:
+    """Bed and overlap checks with real FreeCAD shapes, and equality with the 3MF transforms (#64)."""
+
+    @staticmethod
+    def _part(doc, name, shape):
+        obj = doc.addObject("Part::Feature", name)
+        obj.Shape = shape
+        return obj
+
+    @staticmethod
+    def _l_shape(x, y, arm, width):
+        import FreeCAD
+        import Part
+
+        corner = FreeCAD.Vector(x, y, 0)
+        return Part.makeBox(arm, width, 10, corner).fuse(Part.makeBox(width, arm, 10, corner))
+
+    @skip_if_no_freecad
+    def test_overlapping_parts_fail_and_name_both(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateOverlap")
+        try:
+            self._part(doc, "A", Part.makeBox(20, 20, 10))
+            self._part(doc, "B", Part.makeBox(20, 20, 10, FreeCAD.Vector(10, 10, 0)))
+            problems = fc_export.check_plate(doc, ["A", "B"], [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert len(problems) == 1
+        assert "'A'" in problems[0] and "'B'" in problems[0]
+        assert "1000.00 mm³" in problems[0]
+
+    @skip_if_no_freecad
+    def test_nested_l_shapes_with_overlapping_bounding_boxes_pass(self):
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("PlateNested")
+        try:
+            outer = self._part(doc, "Outer", self._l_shape(0, 0, 60, 10))
+            inner = self._part(doc, "Inner", self._l_shape(12, 12, 40, 10))
+            assert outer.Shape.BoundBox.intersect(inner.Shape.BoundBox)
+            assert fc_export.check_plate(doc, ["Outer", "Inner"], [180, 180]) == []
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_part_5mm_over_edge_fails(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateEdge")
+        try:
+            self._part(doc, "Box", Part.makeBox(20, 20, 10))
+            problems = fc_export.check_plate(doc, [{"body": "Box", "position": [165, 10, 0]}], [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert len(problems) == 1
+        assert "'Box'" in problems[0] and "5.00 mm" in problems[0]
+
+    @skip_if_no_freecad
+    def test_repeated_property_bodies_are_checked(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateProps")
+        try:
+            box = self._part(doc, "Box", Part.makeBox(20, 20, 10))
+            box.addProperty("App::PropertyBool", "ExportTo3MF")
+            box.ExportTo3MF = True
+            box.addProperty("App::PropertyInteger", "ExportCount")
+            box.ExportCount = 2
+            problems = fc_export.check_plate(doc, fc_export.bodies_from_properties(doc), [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert any("'Box'" in p and "'Box #2'" in p for p in problems)
+
+    @skip_if_no_freecad
+    def test_checked_positions_equal_3mf_positions(self, tmp_path):
+        """Euler and axis+angle: the FreeCAD-side bounding boxes equal the 3MF build item bounding boxes."""
+        import FreeCAD
+        import Part
+
+        bodies = [
+            {"body": "Euler", "rotation": [30, 45, 60], "position": [100, 20, 5]},
+            {"body": "AxisAngle", "rotation": {"axis": [1, 1, 0], "angle": 35}, "position": [40, 120, 0]},
+            # A body that is not at the origin: rotation turns it around the document origin.
+            {"body": "Offset", "rotation": [0, 0, 90], "position": [0, 0, 0]},
+            {"body": "Plain"},
+        ]
+        output = tmp_path / "plate.3mf"
+        doc = FreeCAD.newDocument("PlateCompare")
+        try:
+            self._part(doc, "Euler", Part.makeBox(30, 10, 5))
+            self._part(doc, "AxisAngle", Part.makeBox(12, 25, 8, FreeCAD.Vector(3, 4, 0)))
+            self._part(doc, "Offset", Part.makeBox(10, 10, 10, FreeCAD.Vector(50, 0, 0)))
+            self._part(doc, "Plain", Part.makeBox(10, 10, 10, FreeCAD.Vector(5, 5, 0)))
+            checked = {
+                name: tuple(getattr(s.BoundBox, f"{a}{e}") for a in "XYZ" for e in ("Min", "Max"))
+                for name, s in fc_export.plate_part_shapes(doc, bodies)
+            }
+            assert fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="p") is True
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        in_3mf = _read_3mf_bboxes(output)
+        for name, bbox in checked.items():
+            assert in_3mf[f"p_{name}"] == pytest.approx(bbox, abs=1e-3), name
+        # Rotation of [0, 0, 90] turns the box at x=50..60 around the document origin to y=50..60, x=-10..0.
+        assert in_3mf["p_Offset"][:4] == pytest.approx((-10, 0, 50, 60), abs=1e-3)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

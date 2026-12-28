@@ -1650,6 +1650,21 @@ def validate_gui_source_config(item):
     return True, None
 
 
+def validate_plate_config(item):
+    """Validate the optional plate setting: plate.size is [x, y], two positive numbers in mm."""
+    plate = item.get("plate")
+    if plate is None:
+        return True, None
+    size = plate.get("size") if isinstance(plate, dict) else None
+    if (
+        isinstance(size, list)
+        and len(size) == 2
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in size)
+    ):
+        return True, None
+    return False, f"Export item '{item.get('name', 'unnamed')}': plate.size must be [x, y] in mm (two positive numbers)"
+
+
 def parse_body_specs(bodies_config):
     """
     Parse body specifications from config, handling both simple and complex formats.
@@ -1966,7 +1981,103 @@ def load_config():
             logger.error(gui_error)
             sys.exit(1)
 
+        plate_valid, plate_error = validate_plate_config(item)
+        if not plate_valid:
+            logger.error(plate_error)
+            sys.exit(1)
+
     return result
+
+
+def bodies_from_properties(doc):
+    """Build body specs from bodies with ExportTo3MF=True, one spec per ExportCount copy."""
+    exportable_bodies = find_exportable_bodies(doc)
+    if not exportable_bodies:
+        logger.warning("No bodies with ExportTo3MF=True found in document. Nothing to export.")
+        return []
+    # Build body specs from properties, including count and rotation
+    bodies = []
+    for body_obj in exportable_bodies:
+        body_name = body_obj.Name
+        props = get_body_export_properties(body_obj)
+
+        # If count > 1, add multiple entries
+        for copy_idx in range(props["count"]):
+            body_spec = {
+                "body": body_name,
+            }
+            if props["rotation"]:
+                body_spec["rotation"] = props["rotation"]
+            if props["position"]:
+                body_spec["position"] = props["position"]
+            # Add copy suffix if count > 1
+            if props["count"] > 1:
+                body_spec["_copy"] = copy_idx + 1
+            bodies.append(body_spec)
+    return bodies
+
+
+def plate_placement(rotation, position):
+    """FreeCAD placement equal to lib3mf_utils.create_euler_transform for the same rotation and position.
+
+    Euler [x, y, z] there is R = Rz * Ry * Rx, which is FreeCAD.Rotation(yaw=z, pitch=y, roll=x).
+    """
+    if isinstance(rotation, dict):
+        rot = FreeCAD.Rotation(FreeCAD.Vector(*rotation["axis"]), rotation["angle"])
+    elif rotation:
+        rot = FreeCAD.Rotation(rotation[2], rotation[1], rotation[0])
+    else:
+        rot = FreeCAD.Rotation()
+    return FreeCAD.Placement(FreeCAD.Vector(*(position or [0, 0, 0])), rot)
+
+
+def plate_part_shapes(doc, bodies):
+    """Return [(part_name, shape)]: each body's shape moved like its build item in the 3MF file."""
+    parts = []
+    seen = {}
+    for body_id, rotation, position in parse_body_specs(bodies):
+        obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
+        if obj is None or not (hasattr(obj, "Shape") and obj.Shape):
+            continue  # reported by the body name check
+        seen[obj_name] = seen.get(obj_name, 0) + 1
+        part = obj_label if seen[obj_name] == 1 else f"{obj_label} #{seen[obj_name]}"
+        # The STL holds the shape in document coordinates; the 3MF transform is applied on top of that.
+        shape = obj.Shape.copy()
+        shape.Placement = plate_placement(rotation, position).multiply(shape.Placement)
+        parts.append((part, shape))
+    return parts
+
+
+def bed_problems(part, bbox, size):
+    """Return a problem string for each bed edge that the part's XY bounding box crosses."""
+    over = {
+        "X min": -bbox.XMin,
+        "X max": bbox.XMax - size[0],
+        "Y min": -bbox.YMin,
+        "Y max": bbox.YMax - size[1],
+    }
+    return [
+        f"part '{part}' is {dist:.2f} mm over the bed edge at {edge} (bed {size[0]} x {size[1]} mm)"
+        for edge, dist in over.items()
+        if dist > 1e-6
+    ]
+
+
+def check_plate(doc, bodies, size):
+    """Check that all parts lie on the bed and that no two parts share volume. Returns problem strings."""
+    parts = plate_part_shapes(doc, bodies)
+    problems = []
+    for part, shape in parts:
+        problems += bed_problems(part, shape.BoundBox, size)
+    for i, (part_a, shape_a) in enumerate(parts):
+        for part_b, shape_b in parts[i + 1 :]:
+            # Bounding boxes only skip pairs that cannot touch; nested parts can have overlapping boxes.
+            if not shape_a.BoundBox.intersect(shape_b.BoundBox):
+                continue
+            volume = shape_a.common(shape_b).Volume
+            if volume > 1e-3:
+                problems.append(f"parts '{part_a}' and '{part_b}' overlap: shared volume {volume:.2f} mm³")
+    return problems
 
 
 def corrupt_fcstd_message(source, error):
@@ -2028,6 +2139,14 @@ def check_item_names(item):
         if problems:
             available = ", ".join(list_available_bodies(doc)) or "(none)"
             problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+        elif item.get("plate"):
+            if item.get("_body_source") == BODY_SOURCE_PROPERTIES:
+                plate_bodies = bodies_from_properties(doc)
+            else:
+                plate_bodies = item.get("bodies", [])
+            problems = [
+                f"Export item '{export_name}': {p}" for p in check_plate(doc, plate_bodies, item["plate"]["size"])
+            ]
         return problems
     finally:
         FreeCAD.closeDocument(doc.Name)
@@ -3220,36 +3339,18 @@ def main():
             body_source = item.get("_body_source", BODY_SOURCE_CONFIG)
 
             if body_source == BODY_SOURCE_PROPERTIES:
-                # Find bodies with ExportTo3MF property set to True
-                exportable_bodies = find_exportable_bodies(doc)
-                if not exportable_bodies:
-                    logger.warning("No bodies with ExportTo3MF=True found in document. Nothing to export.")
-                    bodies = []
-                else:
-                    # Build body specs from properties, including count and rotation
-                    bodies = []
-                    for body_obj in exportable_bodies:
-                        body_name = body_obj.Name
-                        props = get_body_export_properties(body_obj)
-
-                        # If count > 1, add multiple entries
-                        for copy_idx in range(props["count"]):
-                            body_spec = {
-                                "body": body_name,
-                            }
-                            if props["rotation"]:
-                                body_spec["rotation"] = props["rotation"]
-                            if props["position"]:
-                                body_spec["position"] = props["position"]
-                            # Add copy suffix if count > 1
-                            if props["count"] > 1:
-                                body_spec["_copy"] = copy_idx + 1
-                            bodies.append(body_spec)
-
+                bodies = bodies_from_properties(doc)
                 log_action(f"Exporting {len(bodies)} bodies from properties (name: {export_name})")
 
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
                 export_start = time.time()
+                if bodies and item.get("plate"):
+                    plate_problems = check_plate(doc, bodies, item["plate"]["size"])
+                    for problem in plate_problems:
+                        log_failure(f"Export item '{export_name}': {problem}")
+                    if plate_problems:
+                        FreeCAD.closeDocument(doc_name)
+                        sys.exit(1)
                 if bodies:
                     log_action(f"Exporting {len(bodies)} bodies")
                     # Try to resolve template path (uses config value or falls back to default)
