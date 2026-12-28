@@ -31,6 +31,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `--doctor --json` prints the report as JSON.
 - `export.py --batch FILE` runs several export configs as one queue, one subprocess per job, with per-job
   status and duration, a final summary, `--continue-on-error`, and `--jobs N` for bounded parallelism (#14).
+- `export.py --printables` builds an upload package for Printables.com from a `printables` config section: it
+  stages existing outputs, converts the description Markdown to HTML and text, writes
+  `printables_metadata.json` and a zip archive. Upload stays manual (#16).
 
 ### Changed
 

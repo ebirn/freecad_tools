@@ -103,6 +103,8 @@ python3 tools/export.py --batch batch.yml --jobs 2 --continue-on-error
 # Check the environment (FreeCAD, lib3mf, slicers, config) without exporting
 python3 tools/export.py --doctor
 python3 tools/export.py --doctor --json --config path/to/config.yml
+# Package existing outputs for a manual Printables upload (see "Printables Upload Package")
+python3 tools/export.py path/to/config.yml --printables
 
 # Show help
 python3 tools/export.py --help
@@ -127,6 +129,7 @@ python3 tools/export.py --help
 | `--continue-on-error` | | Batch mode: keep running remaining jobs after a job fails |
 | `--doctor` | | Check the environment and exit (no export); see [Diagnosing setup issues](#diagnosing-setup-issues) |
 | `--json` | | With `--doctor`: print the report as JSON |
+| `--printables` | | Build the Printables upload package from existing outputs, skip export |
 | `--help` | `-h` | Show usage information |
 
 **GUI Session Modes**:
@@ -527,6 +530,61 @@ python3 tools/export.py --batch batch.yml -j 2                 # up to 2 jobs in
 - With `--jobs` greater than 1, the output of the jobs is interleaved. Jobs with the same project root
   share its `fc_export.log`, and they must not write the same output files when they run in parallel.
 - There is no per-job timeout.
+
+### Printables Upload Package
+
+Printables.com has no public upload API. `--printables` prepares everything for a manual upload
+from outputs that already exist (run the export first). It does not run FreeCAD.
+
+```yaml
+printables:
+  title: Moxon Antenna Holder        # required; also names the package
+  summary: Holder for a 2m Moxon     # any other keys are copied to the metadata JSON as-is
+  tags: [antenna, ham-radio]
+  license: CC-BY-4.0
+  description: INSTRUCTIONS.md       # optional; relative to the project root
+  files:                             # required glob patterns, relative to the output root
+    - prints/*.3mf
+    - docs/*.pdf
+    - docs/bom.csv
+    - docs/images/*.png
+  output_dir: printables             # optional (default: printables), relative to the output root
+```
+
+```bash
+python3 tools/export.py .freecad_tools/config.yml               # create the outputs
+python3 tools/export.py .freecad_tools/config.yml --printables  # package them
+```
+
+Result (under the output root):
+- `printables/<title>/files/` - models, PDFs, BOM and other files
+- `printables/<title>/images/` - `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
+- `printables/<title>/description.html` and `description.txt` - the description file, converted
+  (headings, lists, bold, italic, inline code)
+- `printables/<title>/printables_metadata.json` - your keys plus the staged `files` and `images` lists
+- `printables/<title>.zip` - the same content as one archive
+
+- `printables/<title>/description.html` and `description.txt` cover headings (`#` to `###`), `-`/`*` and
+  numbered lists, `**bold**`, `*italic*`, `` `code` `` and fenced code blocks. Not converted (kept as plain text):
+  nested lists, tables, links, images, `####` and deeper headings.
+
+The command fails, and changes nothing on disk, if:
+- a pattern matches no files, two files have the same name, or a pattern is absolute or contains `..`
+- `output_dir` is absolute, contains `..` or is the output root itself
+- `<output_dir>/<title>/` or `<output_dir>/<title>.zip` exists but was not made by this command
+  (it only replaces a folder that contains `printables_metadata.json`)
+- the section contains `images`, `description_html` or `description_text` (these keys are generated)
+
+Files under `output_dir` are never collected, so a package does not contain an earlier package.
+`--printables` cannot be combined with `--dry-run`, `--name`, `--list-exports`, `--gui-only` or
+`--screenshots-only`. The pre-commit hook does not run it.
+
+Manual upload on printables.com:
+1. Click **Upload model**. Drag in the files from `files/` (3MF/STL as model files, PDF and CSV as other files).
+2. Drag in the images from `images/`.
+3. Open `description.html` in a browser, copy the rendered text and paste it into the description field
+   (or paste `description.txt`).
+4. Copy the title, summary, tags and license from `printables_metadata.json`, pick a category, and publish.
 
 ---
 

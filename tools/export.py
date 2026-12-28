@@ -20,11 +20,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 # Import the sibling module from this file's own folder, never another installed `tools` package.
 if __package__:
-    from . import batch_runner
+    from . import batch_runner, printables
 else:  # run as a script: tools/ is sys.path[0]
     import batch_runner  # pylint: disable=import-error
+    import printables  # pylint: disable=import-error
 try:
     import doctor
 except ImportError:
@@ -167,6 +170,11 @@ def parse_args():
         action="store_true",
         help="With --doctor: print the report as JSON",
     )
+    parser.add_argument(
+        "--printables",
+        action="store_true",
+        help="Build the Printables upload package from existing outputs (config 'printables' section)",
+    )
     args = parser.parse_args()
     if args.json and not args.doctor:
         parser.error("--json requires --doctor")
@@ -179,6 +187,7 @@ def parse_args():
             "--gui-only": args.gui_only,
             "--screenshots-only": args.screenshots_only,
             "--doctor": args.doctor,
+            "--printables": args.printables,
         }
         used = [flag for flag, value in ignored.items() if value]
         if used:
@@ -187,6 +196,10 @@ def parse_args():
             parser.error("--jobs must be at least 1")
     elif args.jobs is not None or args.continue_on_error:
         parser.error("--jobs and --continue-on-error need --batch")
+    if args.printables and (args.dry_run or args.name or args.list_exports or args.gui_only or args.screenshots_only):
+        parser.error(
+            "--printables cannot be combined with --dry-run, --name, --list-exports, --gui-only or --screenshots-only"
+        )
     return args
 
 
@@ -260,6 +273,14 @@ def main():
 
     logger.debug(f"PROJECT_ROOT: {PROJECT_ROOT}")
     logger.debug(f"CONFIG_FILE: {CONFIG_FILE}")
+
+    if args.printables:
+        try:
+            printables.build_package(CONFIG_FILE, PROJECT_ROOT, output_root=args.output_root)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            logger.error(f"Printables package failed: {e}")
+            sys.exit(1)
+        sys.exit(0)
 
     # Handle dry-run mode
     if args.dry_run:

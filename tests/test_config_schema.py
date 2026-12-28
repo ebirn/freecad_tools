@@ -127,6 +127,14 @@ def test_rejects_malformed_plate(plate):
     assert _errors(config)
 
 
+def test_accepts_printables_section():
+    config = _valid_item()
+    config["printables"] = {"title": "Holder", "files": ["prints/*.3mf"], "tags": ["a"], "license": "CC-BY-4.0"}
+    assert not _errors(config)
+    config["printables"] = {"title": "Holder"}
+    assert _errors(config)
+
+
 def test_accepts_plate():
     config = _valid_item()
     config["export"][0]["plate"] = {"size": [180, 180.5]}
