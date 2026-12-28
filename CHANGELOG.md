@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Backward-compatibility regression suite (`tests/test_config_backward_compat.py`, fixtures in
+  `tests/fixtures/legacy_configs/`) that pins legacy config names, `body_source` inference, both rotation formats,
+  both `bom` forms and the removed `param1_name` style. README lists their status in a compatibility table.
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

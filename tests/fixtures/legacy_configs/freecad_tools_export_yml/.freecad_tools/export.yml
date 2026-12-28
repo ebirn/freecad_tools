@@ -1,0 +1,9 @@
+# Legacy (v0.1.0-v0.5.x) unified config name: .freecad_tools/export.yml.
+# Superseded by .freecad_tools/config.yml in v0.6.0, still auto-discovered as second candidate.
+export:
+  - name: legacy_export_yml
+    source: part.FCStd
+    body_source: config
+    bodies:
+      - Body
+    output: prints/legacy_export_yml.3mf
