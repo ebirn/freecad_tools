@@ -7,33 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
-  CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
-  before the release changes. A rolling `nightly` run deletes the assets it did not upload.
-  Symlinks, absolute patterns and `..` patterns are rejected, so no file from outside the checkout is published.
-- Optional `plate: {size: [x, y]}` on an export item: the export and `--dry-run` fail before the 3MF file is
-  written if a part lies outside the bed in X/Y after rotation and position, or if two parts share volume.
-  All problems of an item, including missing bodies, are reported together (the dry run covers all items),
-  with the part names and the distance over the edge or the shared volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
-  README now says correctly that `rotation` turns a body around the document origin with the fixed document
-  axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
-- Backward-compatibility regression suite (`tests/test_config_backward_compat.py`, fixtures in
-  `tests/fixtures/legacy_configs/`) that pins legacy config names, `body_source` inference, both rotation formats,
-  both `bom` forms and the removed `param1_name` style. README lists their status in a compatibility table.
-- JSON Schema for `.freecad_tools/config.yml` (`tools/config.schema.json`, shipped in the wheel). `--dry-run` now
-  also validates the config against it and reports errors with their location (`export[0].body_source: ...`).
-  Adds the `jsonschema` runtime dependency. README explains how to reference the schema from editors.
-- Binary discovery for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer now lives in
-  `tools/binary_discovery.py` with unit tests for search order and overrides. The `FREECAD_CMD` env var now
-  overrides `freecadcmd` discovery, and Windows install locations are searched when running on Windows.
-- `freecad-export --doctor` checks Python, `freecadcmd`, the FreeCAD GUI binary, `lib3mf`, slicers and the config
-  file without exporting, prints a hint for each problem and exits non-zero if a required check fails.
-  `--doctor --json` prints the report as JSON.
-- `export.py --batch FILE` runs several export configs as one queue, one subprocess per job, with per-job
-  status and duration, a final summary, `--continue-on-error`, and `--jobs N` for bounded parallelism (#14).
-- `export.py --printables` builds an upload package for Printables.com from a `printables` config section: it
-  stages existing outputs, converts the description Markdown to HTML and text, writes
-  `printables_metadata.json` and a zip archive. Upload stays manual (#16).
+- AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
+  another repository, with a block to copy into that repository's `AGENTS.md` (#46).
 
 ### Changed
 
@@ -44,59 +19,108 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   gets no result because the shared GUI session ended early also fails the run. A failed TechDraw PDF or BOM CSV
   does not stop the other items; at the end the run lists each missing output with its item name. A BOM
   extraction error no longer writes an empty or partial CSV. Screenshot failures stay warnings (#51).
-- `--dry-run` now fails on unknown top-level config keys (`x-` extension keys are allowed) and on the removed
-  `macros.generate_variant_configs.param1_name`/`param1_values` keys, which generate nothing since v0.6.0.
-- `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
+- README.md and CHANGELOG.md use plain technical English. The README now says correctly that no release
+  workflow runs `tools/release_validator.py`, where `skip_if_no_freecad` is defined, which property type
+  `set_body_property` takes, and that `keep_stl` needs `stl_output_dir`. A test checks that every README link
+  and anchor resolves.
+
+## [v0.7.0] - 2026-12-29
+
+### Added
+
+- `reusable-publish-release.yml`: the new input `asset_paths` attaches selected files (for example 3MF plates,
+  BOM CSV and PDF) to the release as separate assets. If a pattern matches no file, or two files get the same
+  asset name, the job fails before the release changes. The job rejects symlinks, absolute patterns and `..`
+  patterns, so it publishes no file from outside the checkout. A rolling `nightly` run deletes the assets that
+  it did not upload.
+- Print plate check: with `plate: {size: [x, y]}` on an export item, the export and `--dry-run` fail before
+  they write the 3MF file if a part lies outside the bed in X/Y after rotation and position, or if two parts
+  share volume. The error names the parts and gives the distance over the edge or the shared volume. The export
+  reports all problems of an item together, missing bodies included. The dry run reports all items. The check
+  also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes (#64).
+- JSON Schema for `.freecad_tools/config.yml` (`tools/config.schema.json`, in the wheel). `--dry-run` also
+  validates the config against it and reports each error with its location (`export[0].body_source: ...`).
+  `--dry-run` now fails on unknown top-level keys (`x-` extension keys are allowed) and on the removed keys
+  `macros.generate_variant_configs.param1_name`/`param1_values`, which generate nothing since v0.6.0. Before,
+  it ignored them. The README explains how to use the schema in editors. New runtime dependency: `jsonschema`.
+- `freecad-export --doctor` checks Python, `freecadcmd`, the FreeCAD GUI binary, `lib3mf`, the slicers and the
+  config file without an export. It prints a hint for each problem and exits non-zero if a required check
+  fails. `--doctor --json` prints the report as JSON.
+- `export.py --batch FILE` runs several export configs as one queue, one subprocess per job. It logs the status
+  and duration of each job and a summary at the end. `--continue-on-error` runs the remaining jobs after a
+  failure, and `--jobs N` runs up to N jobs in parallel (#14).
+- `export.py --printables` builds an upload package for Printables.com from a `printables` config section. It
+  copies the existing outputs, converts the description Markdown to HTML and text, and writes
+  `printables_metadata.json` and a zip archive. You upload the package by hand (#16).
+- Backward-compatibility tests (`tests/test_config_backward_compat.py`, fixtures in
+  `tests/fixtures/legacy_configs/`) for the legacy config names, the `body_source` inference, both rotation
+  formats, both `bom` forms and the removed `param1_name` style. The README lists their status in a
+  compatibility table.
+
+### Changed
+
+- A body in `bodies` that does not exist, has no shape (also a null shape) or cannot be exported is now an
+  error. The export exits non-zero, names the item, the source file and the body, and writes no 3MF file. It
+  also removes a 3MF file of that item from an earlier run. Before, the export skipped the body with a warning,
+  so a config with a stale body name that exported before now fails. `--dry-run` now opens each source
+  document and checks every configured name (`bodies`, `screenshots.bodies`, `techdraw.pages`, `bom.assembly`,
+  `bom.spreadsheet_name`). It reports all missing names with the available bodies and exits non-zero (#62).
+- `reusable-publish-release.yml`: the rolling release `nightly` is now a prerelease, also if an older run
   created it as a normal release. GitHub no longer shows it as "Latest", so `/releases/latest` links in a
-  repository with only a nightly stop working.
-- A body in `bodies` that does not exist, has no shape or cannot be exported is now an error: the export exits
-  non-zero, names the item, source file and body, writes no 3MF file and removes a 3MF of that item left from an
-  earlier run. A body with a null (empty) shape counts as "no shape". Before, the body was skipped with a
-  warning. A config with a stale body name that exported before now fails. `--dry-run` now opens each source
-  document, checks every configured name (`bodies`, `screenshots.bodies`, `techdraw.pages`, `bom.assembly`,
-  `bom.spreadsheet_name`), reports all missing names with the available bodies, and exits non-zero (#62).
-- `AGENTS.md` is now the only document for coding agents: it takes over the content of `CLAUDE.md`, which is
-  removed, and is brought up to date with the current code, CI and merge rules.
+  repository with only a nightly release stop working.
+- The search for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer is now in
+  `tools/binary_discovery.py`, with unit tests for the search order and the overrides. The `FREECAD_CMD` env
+  var now overrides the search for `freecadcmd`. On Windows, the search now includes the Windows install
+  locations.
+- `AGENTS.md` is now the only document for coding agents. It takes over the content of `CLAUDE.md`, which is
+  removed, and describes the current code, CI and merge rules.
 
 ### Fixed
 
-- `reusable-publish-release.yml`: each rolling run moves the `nightly` tag to the commit it built, also when the
-  release exists. `dry_run: true` now succeeds: it validates the bundle paths and export config and publishes
-  nothing. The `release_tag` description no longer claims it sets the rolling tag.
-- `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
-  the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
-- Documentation works without another repository (#63): caller workflows `examples/workflows/ci.yml`, `nightly.yml`
-  and `tag.yml`; README input tables for both reusable workflows; pinning of workflow and `container_image`;
-  `techdraw_source` and `screenshot_source` reference; correct workflow, job and image tag names, pre-commit
-  install command and example path. `tests/test_docs_examples.py` keeps these correct.
-- A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
-  the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback.
-  The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in
-  part (with empty bodies) is reported too. A file without read permission gives "cannot read (permission
-  denied)" (#54).
-- Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated: FreeCAD
-  gives the rotation angle in radians, and it was used as degrees (45° became 0.785°). It is now converted to
-  degrees (#64).
-- Spreadsheet BOMs no longer show FreeCAD's leading `'` text marker, keep decimal and text quantities (a bad
-  quantity no longer drops that row and all rows after it), keep the `fields` spelling as CSV header
-  (`Material` was empty before), write the computed value of formula cells, and read more than eight fields.
-  A failed formula gives an empty value and a warning. `nan` and `inf` quantities stay text. README documents
-  the sheet layout.
-- Every item with `bom:` now writes its CSV; before, the BOM was only written when the item also had
-  `techdraw:`. This includes `--gui-only` runs. `--screenshots-only` still writes no BOM. A `bom` that is not a
-  mapping or a list of mappings now stops the run with an error that names the item, before anything is written.
-- `output_root` now applies to each entry of a `bom` list, to screenshots (the GUI subprocess re-read the YAML
-  and ignored it) and to the default paths: `prints/<name>.3mf`, `techdraw.output_dir` `docs`, `bom.output`
-  `docs/<name>_bom.csv` and `screenshots.output_dir` `prints/images`.
-  **Behaviour change:** the default 3MF and the default screenshot folder were relative to the working
-  directory; the default TechDraw and BOM paths were relative to the project root. All defaults are now
+- Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated. FreeCAD
+  gives the angle in radians, and the export used it as degrees (45° became 0.785°). The export now converts it
+  to degrees. The README now says correctly that `rotation` turns a body around the document origin with the
+  fixed document axes (`Rz · Ry · Rx` for Euler), and that `position` moves the body from its place in the
+  document (#64).
+- `output_root` now applies to each entry of a `bom` list, to screenshots (the GUI subprocess read the YAML
+  again and ignored `output_root`) and to the default paths: `prints/<name>.3mf`, `techdraw.output_dir`
+  `docs`, `bom.output` `docs/<name>_bom.csv` and `screenshots.output_dir` `prints/images`.
+  **Behaviour change:** before, the default 3MF and the default screenshot folder were relative to the working
+  directory, and the default TechDraw and BOM paths were relative to the project root. Now all defaults are
   relative to the output root, which is the project root when none is set. A run from another working
   directory, for example `fc_export.py --config .freecad_tools/export.yml`, now writes to
   `.freecad_tools/prints/`. With an output root, the default 3MF moves below it, so an `artifact_glob:
   prints/**` in a calling workflow no longer matches it.
-- `--gui-session run` writes the TechDraw page PDFs to a temporary folder and removes it after the merge; before,
-  they stayed in `test_output/_gui_pages/<name>/` below the project root. `screenshots: true` no longer
+- Every item with `bom:` now writes its CSV, also in `--gui-only` runs. Before, the export wrote the BOM only
+  if the item also had `techdraw:`. `--screenshots-only` still writes no BOM. A `bom` that is not a mapping or
+  a list of mappings now stops the run with an error that names the item, before the export writes anything.
+- Spreadsheet BOMs:
+  - The CSV no longer shows the leading `'` text marker of FreeCAD.
+  - Decimal and text quantities stay. Before, a bad quantity dropped its row and all rows after it. `nan` and
+    `inf` quantities stay text.
+  - The CSV header uses the `fields` spelling of the config. Before, `Material` was empty.
+  - Formula cells give their computed value. A failed formula gives an empty value and a warning.
+  - The reader takes more than eight fields.
+  - The README documents the sheet layout.
+- A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with exit code 1 and an error that
+  names the file ("corrupt or not a readable FCStd file"). Before, the error was a generic traceback. The export
+  checks the file as a zip archive before FreeCAD opens it, so it also reports a truncated file that FreeCAD
+  would load in part (with empty bodies). A file without read permission gives "cannot read (permission
+  denied)" (#54).
+- `reusable-publish-release.yml`:
+  - Each rolling run moves the `nightly` tag to the commit that it built, also if the release exists.
+  - `dry_run: true` now succeeds. It validates the bundle paths and the export config and publishes nothing.
+  - A directory in `bundle_paths` no longer fails the checksum step. Before, the step gave the listed paths to
+    `sha256sum`, which rejects directories. Now it checksums every file inside them.
+  - The `release_tag` description no longer claims that it sets the rolling tag.
+- `--gui-session run` writes the TechDraw page PDFs to a temporary folder and removes it after the merge.
+  Before, they stayed in `test_output/_gui_pages/<name>/` below the project root. `screenshots: true` no longer
   crashes `--gui-session run`.
+- The documentation works without another repository (#63). New: the caller workflows
+  `examples/workflows/ci.yml`, `nightly.yml` and `tag.yml`, the README input tables for both reusable
+  workflows, the pinning of the workflow and `container_image`, and the reference of `techdraw_source` and
+  `screenshot_source`. Corrected: the workflow, job and image tag names, the pre-commit install command and an
+  example path. `tests/test_docs_examples.py` keeps them correct.
 
 ## [v0.6.0] - 2026-06-02
 
@@ -196,7 +220,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   - Config format: `rotation: {axis: [x, y, z], angle: deg}`
   - Maintains backward compatibility with Euler `[x, y, z]` list format
   - Uses Rodrigues' rotation formula for unambiguous orientation
-- **CLI Help and Argument Parsing** (Task #7): Added comprehensive command-line interface to `export.py` and `fc_export.py`
+- **CLI Help and Argument Parsing** (Task #7): Added a command-line interface to `export.py` and `fc_export.py`
   - `argparse` integration with `--help` for self-documenting usage
   - `--config/-c PATH` flag to specify config file path
   - `--verbose/-v` flag for debug logging output
