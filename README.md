@@ -926,10 +926,46 @@ bom:
   output: docs/parts.csv
 ```
 
+**Spreadsheet layout**: a sheet is the place to list bought parts such as tubing, wire or screws next to the
+printed parts. Example sheet named `BOM`:
+
+| | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| 1 | Part | Quantity | Length (mm) | Material |
+| 2 | Boom front piece | 1 | 199 | PVC square tube 15.5 x 15.5 x 1.5 mm |
+| 3 | Coax, m | 1.5 | | RG-316 |
+| 4 | ClipCross | 4 | | PETG, printed |
+
+- The reader skips row 1. Write column titles there for yourself.
+- Column A is the label. A row without a label is skipped.
+- Column B is the quantity: a whole or a decimal number (`2` stays `2`). An empty cell gives `1`. Other text,
+  such as `as needed`, stays as text, and the log shows a warning with the cell.
+- The columns from C onward take the names in `fields`, in that order. The CSV header uses the names as you
+  write them in the config. A field without a column stays empty.
+- A formula cell gives its computed value. A formula that fails gives an empty value and a warning.
+
+With this config:
+
+```yaml
+bom:
+  source: spreadsheet
+  output: docs/Antenna_BOM.csv
+  fields: [Length (mm), Material]
+```
+
+the CSV is:
+
+```
+label,quantity,Length (mm),Material
+Boom front piece,1,199,PVC square tube 15.5 x 15.5 x 1.5 mm
+"Coax, m",1.5,,RG-316
+ClipCross,4,,"PETG, printed"
+```
+
 **What gets generated**:
 - CSV file with columns matching the BOM source:
   - **Assembly**: Columns from BomObject (e.g., `Index`, `Name`, `Description`, `File Name`, `Quantity`)
-  - **Spreadsheet**: Columns from spreadsheet cells
+  - **Spreadsheet**: `label`, `quantity`, plus the custom fields from columns C onward (see "Spreadsheet layout")
   - **Parts**: `label`, `quantity`, plus any custom fields
 - Example output (assembly source):
   ```
@@ -1013,6 +1049,7 @@ bom:                                # Optional: generate bill of materials
   output: docs/bom.csv              # CSV output file path
   spreadsheet_name: BOM             # (optional) Spreadsheet name if not "BOM"
   fields:                           # (optional) Custom property names to extract
+                                    # ('spreadsheet': names for columns C, D, ... in order)
     - material
     - vendor
     - price

@@ -241,6 +241,52 @@ class TestBOMExtractionIntegration:
         finally:
             FreeCAD.closeDocument(doc.Name)
 
+    @skip_if_no_freecad
+    def test_extract_bom_from_spreadsheet_real(self, tmp_path):
+        """Text, decimal and formula cells from a saved and reopened sheet give their values."""
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("SheetDoc")
+        path = str(tmp_path / "sheet.FCStd")
+        sheet = doc.addObject("Spreadsheet::Sheet", "BOM")
+        for addr, content in {
+            "A1": "Part",
+            "B1": "Quantity",
+            "C1": "Material",
+            "A2": "Boom front piece",
+            "B2": "1",
+            "C2": "PVC",
+            "A3": "Coax, m",
+            "B3": "1.5",
+            "C3": "RG-316",
+            "A4": "ClipCross",
+            "B4": "=B2 * 4",
+            "C4": "=C2",
+            "A5": "Tape",
+            "B5": "as needed",
+            "A6": "Broken",
+            "B6": "=1/0",
+            "C6": "=nosuch.x",
+        }.items():
+            sheet.set(addr, content)
+        doc.recompute()
+        doc.saveAs(path)
+        FreeCAD.closeDocument(doc.Name)
+
+        doc = FreeCAD.openDocument(path)
+        try:
+            result = fc_export.extract_bom_from_spreadsheet(doc, custom_fields=["Material"])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        assert result == [
+            {"label": "Boom front piece", "quantity": 1, "Material": "PVC"},
+            {"label": "Coax, m", "quantity": 1.5, "Material": "RG-316"},
+            {"label": "ClipCross", "quantity": 4, "Material": "PVC"},
+            {"label": "Tape", "quantity": "as needed"},
+            {"label": "Broken", "quantity": "", "Material": ""},
+        ]
+
 
 class TestExportFunctionsIntegration:
     """Integration tests for export functions.

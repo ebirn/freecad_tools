@@ -49,6 +49,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated: FreeCAD
   gives the rotation angle in radians, and it was used as degrees (45° became 0.785°). It is now converted to
   degrees (#64).
+- Spreadsheet BOMs no longer show FreeCAD's leading `'` text marker, keep decimal and text quantities (a bad
+  quantity no longer drops that row and all rows after it), keep the `fields` spelling as CSV header
+  (`Material` was empty before), write the computed value of formula cells, and read more than eight fields.
+  A failed formula gives an empty value and a warning. `nan` and `inf` quantities stay text. README documents
+  the sheet layout.
 
 ## [v0.6.0] - 2026-06-02
 
