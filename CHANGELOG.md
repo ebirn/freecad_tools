@@ -34,6 +34,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `export.py --printables` builds an upload package for Printables.com from a `printables` config section: it
   stages existing outputs, converts the description Markdown to HTML and text, writes
   `printables_metadata.json` and a zip archive. Upload stays manual (#16).
+- README section "Consumer Integration Guide": ordered setup steps for a FreeCAD project repository, from a
+  local export to nightly and versioned releases, with pinning and upgrade steps (#45).
 
 ### Changed
 
