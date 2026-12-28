@@ -1,0 +1,7 @@
+# Empty bodies list without body_source.
+# Inferred as body_source: properties with a deprecation warning.
+export:
+  - name: inferred_properties
+    source: part.FCStd
+    bodies: []
+    output: prints/inferred_properties.3mf
