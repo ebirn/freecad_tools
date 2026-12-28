@@ -212,10 +212,12 @@ def log_warning_msg(message: str) -> None:
     logger.warning(f"⚠ {message}")
 
 
-def record_missing_output(export_name, output, reason):
-    """Log a configured output that was not produced and record it for the exit code of the run."""
+def record_missing_output(export_name, kind, path, reason):
+    """Log a configured output that was not produced, remove its file from an earlier run, record it for the exit code."""
+    output = f"{kind} {path}" if path else kind
     log_failure(f"Export item '{export_name}': {output} was not produced: {reason}")
     missing_outputs.append(f"{export_name}: {output}")
+    remove_stale_output(path)
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -850,7 +852,8 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
             }
             logger.debug(f"TechDraw PDF generation pending: {pdf_output}")
         else:
-            log_warning_msg(f"TechDraw format '{techdraw_format}' not yet supported, skipping")
+            reason = f"techdraw.format '{techdraw_format}' is not supported (only 'pdf')"
+            record_missing_output(export_name, "TechDraw output", None, reason)
             techdraw_pdf_pending = None
     else:
         techdraw_pdf_pending = None
@@ -908,7 +911,7 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
 
             except Exception as e:
                 logger.exception(f"Error generating BOM #{i}: {e}")
-                record_missing_output(export_name, f"BOM CSV {bom_output}", str(e))
+                record_missing_output(export_name, "BOM CSV", bom_output, str(e))
 
     if techdraw_pdf_pending:
         try:
@@ -943,14 +946,14 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
             if pdf_success:
                 log_success(f"TechDraw PDF generated: {os.path.basename(pdf_output)}")
             else:
-                record_missing_output(export_name, f"TechDraw PDF {pdf_output}", "see the errors above")
+                record_missing_output(export_name, "TechDraw PDF", pdf_output, "see the errors above")
         except Exception as e:
             logger.exception(f"Error generating TechDraw PDF: {e}")
             results["techdraw"] = {
                 "success": False,
                 "error": str(e),
             }
-            record_missing_output(export_name, f"TechDraw PDF {techdraw_pdf_pending['output']}", str(e))
+            record_missing_output(export_name, "TechDraw PDF", techdraw_pdf_pending["output"], str(e))
 
     return results
 
@@ -1020,13 +1023,13 @@ def run_gui_tasks_batched(doc, item, export_name, source_path, project_root, res
 
 
 def run_gui_tasks_shared_session(gui_jobs, project_root):
-    """Run GUI tasks for multiple export jobs in one GUI process."""
+    """Run GUI tasks for multiple export jobs in one GUI process. Returns None if the GUI binary is not found."""
     if not gui_jobs:
         return {}
     freecad_gui = _find_freecad_gui_binary()
     if not freecad_gui:
-        log_warning_msg("FreeCAD GUI binary not found; cannot run shared GUI session")
-        return {}
+        log_failure("FreeCAD GUI binary not found; cannot run shared GUI session")
+        return None
 
     tools_dir = os.path.dirname(os.path.abspath(__file__))
     script_path = os.path.join(tools_dir, "gui_batch_run.py")
@@ -2452,6 +2455,8 @@ def export_bodies_to_3mf_with_template(
 
         if result.returncode != 0:
             logger.error(f"lib3mf subprocess failed with exit code {result.returncode}")
+            if result.stderr:
+                logger.error(f"lib3mf STDERR:\n{result.stderr.strip()[-4000:]}")
             return False
 
         # Verify the 3MF file was actually created
@@ -3443,8 +3448,7 @@ def main():
                 slicer_cfg = item.get("slicer") or {}
                 if slicer_cfg.get("enabled", False) and slicer_cfg.get("run_after_export", True):
                     if not run_slicer_for_export_item(item, output_abs):
-                        FreeCAD.closeDocument(doc_name)
-                        sys.exit(1)
+                        record_missing_output(export_name, "slicer G-code", None, "see the errors above")
 
             gui_start = time.time()
             if gui_session_mode == "run" and has_gui_tasks(item) and not item.get("bom"):
@@ -3481,8 +3485,6 @@ def main():
             logger.exception(f"Exception during processing: {e}")
             sys.exit(1)
 
-    log_section("Export Completed Successfully")
-
     if gui_session_mode == "run" and queued_gui_jobs:
         log_action(f"Running shared GUI session for {len(queued_gui_jobs)} job(s)")
         shared_start = time.time()
@@ -3506,19 +3508,22 @@ def main():
                 out_dir = os.path.abspath(os.path.join(PROJECT_ROOT or os.getcwd(), out_dir))
             final_pdf = os.path.join(out_dir, f"{name}.pdf")
             ok = False
-            if page_pdfs:
+            # A failed page gives no PDF, as in --gui-session item
+            if page_pdfs and td.get("success"):
                 os.makedirs(out_dir, exist_ok=True)
                 ok = merge_techdraw_pdfs(page_pdfs, final_pdf, os.path.dirname(page_pdfs[0]))
                 if ok:
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
             if job["techdraw"].get("enabled") and not (ok and td.get("success")):
-                if not res:
+                if shared_results is None:
+                    reason = "FreeCAD GUI binary not found; set FREECAD_GUI_BINARY"
+                elif not res:
                     reason = "no result from the shared GUI session for this item (the session ended early)"
                 elif not page_pdfs or not td.get("success"):
                     reason = f"TechDraw page export failed: {td.get('error') or td.get('pages')}"
                 else:
                     reason = "PDF merge failed"
-                record_missing_output(name, f"TechDraw PDF {final_pdf}", reason)
+                record_missing_output(name, "TechDraw PDF", final_pdf, reason)
             if job["techdraw"].get("temp_dir"):
                 shutil.rmtree(job["techdraw"]["temp_dir"], ignore_errors=True)
 
@@ -3526,10 +3531,12 @@ def main():
     log_section("Run Statistics")
     logger.info(summarize_run_stats(run_stats))
     if missing_outputs:
+        log_section("Export Failed")
         log_failure(f"{len(missing_outputs)} configured output(s) not produced:")
         for entry in missing_outputs:
             log_failure(f"  {entry}")
         sys.exit(1)
+    log_section("Export Completed Successfully")
     sys.exit(0)
 
 

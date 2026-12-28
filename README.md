@@ -843,6 +843,11 @@ export:
 - `GitTags`: Any tags on current commit
 - `GitRemote`: Repository URL
 
+The names of the 3MF core specification (`Title`, `Designer`, `Description`, `Copyright`, `LicenseTerms`,
+`Rating`, `CreationDate`, `ModificationDate`, `Application`) are written without a namespace. All other names
+are written in the namespace `https://github.com/ebirn/freecad_tools/3mf/metadata`. A name that lib3mf rejects
+(for example an empty name) fails the export, and the error names the key.
+
 **In PrusaSlicer**: open the 3MF file. The metadata appears in the object properties, so you can see which
 version of the model is on the print bed.
 
@@ -1804,13 +1809,14 @@ cat fc_export.log
 
 ### "configured output(s) not produced"
 
-A configured TechDraw PDF or BOM CSV was not written. The export of the other items continues, then the run
-exits non-zero and lists each missing output as `<item>: <output> <path>`. The errors above the list give the
-cause, for example `GUI export produced no result file. Exit code: -6` (the FreeCAD GUI process crashed). In
-`--gui-session run`, the message "no result from the shared GUI session" means that the shared GUI session
-ended before it got to that item; run with `--gui-session item` to isolate the item that ends it. A slicer run
-that writes no G-code file also fails the export. Screenshot failures stay warnings and do not change the exit
-code.
+A configured TechDraw PDF, BOM CSV or slicer G-code file was not written. The export of the other items
+continues, then the run prints "Export Failed", lists each missing output as `<item>: <output> <path>` and
+exits non-zero. A TechDraw PDF or BOM CSV of that item from an earlier run is removed. The errors above the
+list give the cause, for example `GUI export produced no result file. Exit code: -6` (the FreeCAD GUI process
+crashed). If one TechDraw page fails, no PDF is written. In `--gui-session run`, the message "no result from
+the shared GUI session" means that the shared GUI session ended before it got to that item; run with
+`--gui-session item` to isolate the item that ends it. A `techdraw.format` other than `pdf` also fails the
+item. Screenshot failures stay warnings and do not change the exit code.
 
 ### STL files too large
 

@@ -15,14 +15,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - A configured output that is not produced now fails the run with a non-zero exit code. Before, these runs
   exited 0 and CI stayed green without the file: a TechDraw PDF that failed (also when the GUI process crashed
   or no TechDraw page was exported), a BOM CSV that could not be extracted or written, a slicer run that exited
-  0 without a G-code file, and an error while writing 3MF metadata. In `--gui-session run`, a TechDraw job that
-  gets no result because the shared GUI session ended early also fails the run. A failed TechDraw PDF or BOM CSV
-  does not stop the other items; at the end the run lists each missing output with its item name. A BOM
-  extraction error no longer writes an empty or partial CSV. Screenshot failures stay warnings (#51).
+  0 without a G-code file, and a `techdraw.format` other than `pdf` (skipped with a warning). In
+  `--gui-session run`, a TechDraw job that gets no result because the shared GUI session ended early, or
+  because no GUI binary was found, also fails the run. A missing output, also a failed slicer run (before: the
+  run stopped at once), does not stop the other items. At the end the run prints "Export Failed" and lists each
+  missing output with its item name. A TechDraw PDF or BOM CSV of that item from an earlier run is removed. A
+  BOM extraction error no longer writes an empty or partial CSV. In `--gui-session run`, a failed TechDraw page
+  no longer gives a partial PDF. The config schema allows only `pdf` for `techdraw.format`. Screenshot failures
+  stay warnings (#51).
 - README.md and CHANGELOG.md use plain technical English. The README now says correctly that no release
   workflow runs `tools/release_validator.py`, where `skip_if_no_freecad` is defined, which property type
   `set_body_property` takes, and that `keep_stl` needs `stl_output_dir`. A test checks that every README link
   and anchor resolves.
+
+### Fixed
+
+- 3MF files now contain the git metadata and the config `metadata` entries. Before, lib3mf 2.x rejected every
+  entry, so none was written, and the export logged only a warning. Names of the 3MF core specification (for
+  example `Title`) have no namespace; all other names are in `https://github.com/ebirn/freecad_tools/3mf/metadata`.
+  A name that lib3mf rejects fails the export, and the error names the key. When the lib3mf step fails, its
+  error output is now logged at error level (#51).
 
 ## [v0.7.0] - 2026-12-29
 

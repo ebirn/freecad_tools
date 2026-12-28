@@ -8,6 +8,7 @@ Tests requiring FreeCAD are skipped when FreeCAD is not available
 using pytest.mark.skipif.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -672,7 +673,7 @@ class TestOutputRootEndToEnd:
     """Run tools/export.py and compare the files it writes (#60)."""
 
     @staticmethod
-    def _run_export_process(project, config, *args):
+    def _run_export_process(project, config, *args, env_extra=None):
         repo_root = Path(__file__).parent.parent
         venv_python = repo_root / ".venv" / "bin" / "python"
         if not venv_python.exists():
@@ -680,6 +681,7 @@ class TestOutputRootEndToEnd:
         project.mkdir(exist_ok=True)
         (project / "config.yml").write_text(config, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        env.update(env_extra or {})
         return subprocess.run(
             [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
             cwd=project,
@@ -781,6 +783,71 @@ class TestOutputRootEndToEnd:
         assert result.returncode != 0, output[-2000:]
         assert (project / "prints" / "Good.3mf").exists()
         assert "BadBom: BOM CSV" in output
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_gui_process_without_result_file_fails_run(self, tmp_path, example_fcstd_file, mode):
+        """A GUI process that exits without a result file (as after a crash) fails the run in both modes (#51)."""
+        fake_gui = tmp_path / "fake_freecad_gui"
+        fake_gui.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_gui.chmod(0o755)
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        config = (
+            "export:\n"
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        project = tmp_path / mode
+        result = self._run_export_process(
+            project, config, "--gui-session", mode, env_extra={"FREECAD_GUI_BINARY": str(fake_gui)}
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output[-2000:]
+        assert "Drawing: TechDraw PDF" in output
+        assert "Export Failed" in output and "Export Completed Successfully" not in output
+        assert (project / "prints" / "Drawing.3mf").exists()
+        assert not (project / "docs" / "Drawing.pdf").exists()
+
+    @skip_if_no_freecad
+    def test_export_in_git_repo_writes_git_and_config_metadata(self, tmp_path, example_fcstd_file):
+        """A real export inside a git repository writes the git and config metadata into the 3MF (#51)."""
+        project = tmp_path / "repo"
+        project.mkdir()
+        shutil.copy(example_fcstd_file, project / "example.FCStd")
+        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], cwd=project, check=True)
+        subprocess.run([*git, "add", "example.FCStd"], cwd=project, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], cwd=project, check=True)
+        config = (
+            "export:\n"
+            "  - {name: Plate, source: example.FCStd, bodies: [Body],\n"
+            "     metadata: {Title: Demo plate, Material: PETG}}\n"
+        )
+        result = self._run_export_process(project, config)
+        assert result.returncode == 0, (result.stdout + result.stderr)[-3000:]
+
+        venv_python = Path(__file__).parent.parent / ".venv" / "bin" / "python"
+        read = subprocess.run(
+            [
+                str(venv_python),
+                "-c",
+                "import json, sys, lib3mf\n"
+                "m = lib3mf.get_wrapper().CreateModel(); m.QueryReader('3mf').ReadFromFile(sys.argv[1])\n"
+                "g = m.GetMetaDataGroup()\n"
+                "print(json.dumps({g.GetMetaData(i).GetName(): g.GetMetaData(i).GetValue()"
+                " for i in range(g.GetMetaDataCount())}))",
+                str(project / "prints" / "Plate.3mf"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        metadata = json.loads(read.stdout)
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True).stdout
+        assert metadata["Title"] == "Demo plate"
+        assert metadata["Material"] == "PETG"
+        assert metadata["GitCommitFull"] == commit.strip()
+        assert metadata["GitBranch"] == "main"
 
     @skip_if_no_freecad
     def test_run_mode_lost_techdraw_fails_run_and_names_item(self, tmp_path, example_fcstd_file):
