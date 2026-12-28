@@ -25,7 +25,8 @@ on:
         default: "run"
         type: string
       dry_run:
-        description: Run export in dry-run mode
+        description: >-
+          Validate bundle paths and the export config only. Creates or changes no tag, release or asset.
         required: false
         default: false
         type: boolean
@@ -50,14 +51,16 @@ on:
         default: "300"
         type: string
       is_rolling_release:
-        description: If true, publish as rolling release (overwrites same tag); if false, publish as versioned release
+        description: >-
+          If true, publish the rolling prerelease "nightly" and move its tag to the built commit;
+          if false, publish a versioned release
         required: false
         default: false
         type: boolean
       release_tag:
         description: >-
-          Release tag (for versioned releases, or explicit tag name for rolling release).
-          If empty and is_rolling_release=false, infers from git tag.
+          Tag of a versioned release. If empty, uses the pushed git tag.
+          Ignored when is_rolling_release=true: a rolling release always uses "nightly".
         required: false
         default: ""
         type: string
@@ -86,9 +89,11 @@ jobs:
 
       - name: Validate bundle paths and generate checksums
         shell: bash
+        env:
+          BUNDLE_PATHS: ${{ inputs.bundle_paths }}
         run: |
           set -euo pipefail
-          bundle_paths="${{ inputs.bundle_paths }}"
+          bundle_paths="$BUNDLE_PATHS"
           missing_bundle_paths=()
           for p in $bundle_paths; do
             if [[ ! -e "$p" ]]; then
@@ -128,6 +133,14 @@ jobs:
   publish-release:
     runs-on: ${{ inputs.runner }}
     needs: validate-export-config
+    # A dry run has no export artifact to publish and must not change the release.
+    if: ${{ inputs.dry_run != true }}
+    # Two runs for the same release must not interleave their tag, notes and asset changes.
+    concurrency:
+      group: >-
+        publish-release-${{ github.repository }}-${{
+        inputs.is_rolling_release && 'nightly' || inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -146,10 +159,23 @@ jobs:
 
       - name: Determine release tag and metadata
         shell: bash
+        env:
+          IS_ROLLING: ${{ inputs.is_rolling_release }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          BUNDLE_NAME: ${{ inputs.bundle_name }}
         run: |
           set -euo pipefail
-          is_rolling="${{ inputs.is_rolling_release }}"
-          release_tag="${{ inputs.release_tag }}"
+          # These values go to $GITHUB_ENV, where a newline would start a new variable.
+          for input in release_tag bundle_name; do
+            value="$RELEASE_TAG_INPUT"
+            [[ "$input" == bundle_name ]] && value="$BUNDLE_NAME"
+            if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "Input ${input} must not contain a newline" >&2
+              exit 1
+            fi
+          done
+          is_rolling="$IS_ROLLING"
+          release_tag="$RELEASE_TAG_INPUT"
 
           if [[ "$is_rolling" == "true" ]]; then
             # Rolling release: use "nightly" tag
@@ -178,6 +204,7 @@ jobs:
             echo "RELEASE_TAG=${release_tag}"
             echo "BUNDLE_SUFFIX=${bundle_suffix}"
             echo "RELEASE_TITLE=${release_title}"
+            echo "IS_ROLLING=${is_rolling}"
           } >> "$GITHUB_ENV"
 
           {
@@ -197,13 +224,17 @@ jobs:
 
       - name: Build release bundle and notes
         shell: bash
+        env:
+          BUNDLE_NAME: ${{ inputs.bundle_name }}
+          BUNDLE_PATHS: ${{ inputs.bundle_paths }}
+          GENERATED_PATHS: ${{ inputs.generated_paths }}
         run: |
           set -euo pipefail
-          bundle_base="${{ inputs.bundle_name }}${BUNDLE_SUFFIX}"
+          bundle_base="${BUNDLE_NAME}${BUNDLE_SUFFIX}"
           bundle_base="${bundle_base%.tar.gz}"
           bundle_base="${bundle_base%.zip}"
-          bundle_paths="${{ inputs.bundle_paths }}"
-          generated_paths="${{ inputs.generated_paths }}"
+          bundle_paths="$BUNDLE_PATHS"
+          generated_paths="$GENERATED_PATHS"
 
           include_paths=()
           missing_bundle_paths=()
@@ -248,7 +279,7 @@ jobs:
             echo '```'
             echo
             echo "## Validation"
-            echo "- export workflow completed (dry_run=${{ inputs.dry_run }})"
+            echo "- export workflow completed"
           } > dist/release-notes.md
 
           echo "BUNDLE_BASE=${bundle_base}" >> "$GITHUB_ENV"
@@ -257,12 +288,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          release_args=()
+          if [[ "$IS_ROLLING" == "true" ]]; then
+            release_args=(--prerelease)
+            # GitHub does not move the tag of an existing release: move it to the built commit.
+            # Only HTTP 404 means "no tag"; any other lookup error must not skip the move.
+            if lookup_error="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>&1 >/dev/null)"; then
+              if ! gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+                -f "sha=${GITHUB_SHA}" -F force=true >/dev/null; then
+                {
+                  echo "GitHub rejected moving tag '${RELEASE_TAG}' to ${GITHUB_SHA} (its message is above)."
+                  echo "Possible causes: a tag ruleset or protected tag, an immutable release, a token without"
+                  echo "contents: write, or commits since the last '${RELEASE_TAG}' that change .github/workflows."
+                  echo "Recovery: delete the release and its tag once, then run this workflow again:"
+                  echo "  gh release delete ${RELEASE_TAG} --cleanup-tag --yes --repo ${GITHUB_REPOSITORY}"
+                } >&2
+                exit 1
+              fi
+            elif [[ "$lookup_error" == *"HTTP 404"* ]]; then
+              release_args+=(--target "$GITHUB_SHA")
+            else
+              printf 'Could not look up tag %s:\n%s\n' "$RELEASE_TAG" "$lookup_error" >&2
+              exit 1
+            fi
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --notes-file dist/release-notes.md
+            gh release edit "$RELEASE_TAG" --notes-file dist/release-notes.md ${release_args[@]+"${release_args[@]}"}
           else
             gh release create "$RELEASE_TAG" \
               --title "$RELEASE_TITLE" \
-              --notes-file dist/release-notes.md
+              --notes-file dist/release-notes.md \
+              ${release_args[@]+"${release_args[@]}"}
           fi
 
       - name: Upload release asset

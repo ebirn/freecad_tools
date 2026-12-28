@@ -200,6 +200,7 @@ Notes:
 - `bundle_paths` are required repository files or directories; workflow fails if any path is missing.
 - `generated_paths` are optional generated directories/files included when present.
 - Checksums are generated from `bundle_paths` (every file inside a listed directory, sorted) and published in release notes.
+- `dry_run: true` validates `bundle_paths` and the export config only. It creates or changes no tag, release or asset.
 - For stable pipelines, pin reusable workflow usage to a tag or commit SHA instead of `@main`.
 
 ### Publishing Runbooks (Operator Guide)
@@ -228,6 +229,12 @@ Use this when you want a rolling, latest bundle for testing/download.
 5. Open the `nightly` release and confirm assets:
    - `<bundle>.tar.gz`, `<bundle>.zip`
    - notes include checksum block
+   - the `nightly` tag points to the commit that the run built (each run moves it)
+   - the release is a prerelease, so GitHub never shows it as "Latest": `/releases/latest` links do not
+     find it
+6. If GitHub rejects moving the tag, the log shows its message. Possible causes: a tag ruleset or protected
+   tag, an immutable release, a token without `contents: write`, or commits that change `.github/workflows`.
+   Delete the release and tag once (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
 
 #### Tagged Release Runbook
 
