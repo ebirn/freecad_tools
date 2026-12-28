@@ -160,6 +160,29 @@ def test_only_allowed_markdown_files():
     assert set(result.stdout.split()) == docs | data
 
 
+def _github_anchors(text):
+    """Heading anchors as GitHub makes them: lowercase, punctuation removed, spaces to '-', '-N' for repeats."""
+    text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+    anchors, seen = set(), {}
+    for heading in re.findall(r"^#+ (.+)$", text, flags=re.M):
+        slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+        anchors.add(f"{slug}-{seen[slug]}" if slug in seen else slug)
+        seen[slug] = seen.get(slug, 0) + 1
+    return anchors
+
+
+def test_readme_links_resolve():
+    anchors = _github_anchors(README)
+    for target in re.findall(r"\]\(([^)\s]+)\)", README):
+        if target.startswith(("http://", "https://")):
+            continue
+        path, _, anchor = target.partition("#")
+        if path:
+            assert (ROOT / path).exists(), f"README links to missing file {path}"
+        else:
+            assert anchor in anchors, f"README links to missing anchor #{anchor}"
+
+
 def test_readme_job_names_exist():
     jobs = set()
     for name in REUSABLE:
