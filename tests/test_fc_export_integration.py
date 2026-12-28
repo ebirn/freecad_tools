@@ -672,15 +672,15 @@ class TestOutputRootEndToEnd:
     """Run tools/export.py and compare the files it writes (#60)."""
 
     @staticmethod
-    def _run_export(project, config, *args):
+    def _run_export_process(project, config, *args):
         repo_root = Path(__file__).parent.parent
         venv_python = repo_root / ".venv" / "bin" / "python"
         if not venv_python.exists():
             pytest.skip(f"Project venv with lib3mf not found at {venv_python}")
-        project.mkdir()
+        project.mkdir(exist_ok=True)
         (project / "config.yml").write_text(config, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
-        result = subprocess.run(
+        return subprocess.run(
             [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
             cwd=project,
             env=env,
@@ -688,6 +688,10 @@ class TestOutputRootEndToEnd:
             text=True,
             timeout=600,
         )
+
+    @classmethod
+    def _run_export(cls, project, config, *args):
+        result = cls._run_export_process(project, config, *args)
         assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
         # fc_export.log is the run log in the working directory, not an export output
         return sorted(
@@ -758,6 +762,46 @@ class TestOutputRootEndToEnd:
         )
         assert run_files == ["generated/docs/Drawing.pdf", "generated/prints/Drawing.3mf"]
         assert set(glob.glob(pages_pattern)) == pages_before
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_unwritable_bom_fails_run_but_other_items_export(self, tmp_path, example_fcstd_file, mode):
+        """A BOM CSV that cannot be written fails the run; later items still export (#51)."""
+        src = str(example_fcstd_file)
+        config = (
+            "export:\n"
+            f"  - {{name: BadBom, source: {src}, bodies: [Body], bom: {{source: parts, output: blocker/bom.csv}}}}\n"
+            f"  - {{name: Good, source: {src}, bodies: [Body]}}\n"
+        )
+        project = tmp_path / mode
+        project.mkdir()
+        (project / "blocker").write_text("a file where the BOM directory should be", encoding="utf-8")
+        result = self._run_export_process(project, config, "--gui-session", mode)
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output[-2000:]
+        assert (project / "prints" / "Good.3mf").exists()
+        assert "BadBom: BOM CSV" in output
+
+    @skip_if_no_freecad
+    def test_run_mode_lost_techdraw_fails_run_and_names_item(self, tmp_path, example_fcstd_file):
+        """In run mode a screenshot job can end the shared GUI session; the lost TechDraw PDF fails the run (#51)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        config = (
+            "export:\n"
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        result = self._run_export_process(tmp_path / "run", config, "--gui-session", "run")
+        output = result.stdout + result.stderr
+        if (tmp_path / "run" / "docs" / "Drawing.pdf").exists():
+            assert result.returncode == 0, output[-2000:]
+            pytest.skip("The shared GUI session did not end early on this machine")
+        assert result.returncode != 0, output[-2000:]
+        assert "Drawing: TechDraw PDF" in output
 
 
 class TestMissingBodyIntegration:

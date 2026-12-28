@@ -151,6 +151,8 @@ list_exports_mode = args.list_exports
 gui_only_mode = args.gui_only
 screenshots_only_mode = args.screenshots_only
 gui_session_mode = args.gui_session
+# Configured outputs that were not produced; main() exits non-zero at the end of the run if any
+missing_outputs = []
 output_root_override = args.output_root
 
 # Check environment for verbose/log level (set by export.py)
@@ -208,6 +210,12 @@ def log_failure(message: str) -> None:
 def log_warning_msg(message: str) -> None:
     """Log a warning with exclamation symbol."""
     logger.warning(f"⚠ {message}")
+
+
+def record_missing_output(export_name, output, reason):
+    """Log a configured output that was not produced and record it for the exit code of the run."""
+    log_failure(f"Export item '{export_name}': {output} was not produced: {reason}")
+    missing_outputs.append(f"{export_name}: {output}")
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -611,16 +619,20 @@ def run_slicer_for_export_item(export_item, output_3mf_path):
                 else:
                     output_path = latest_gcode
 
-    if output_path and os.path.exists(output_path):
+    produced = bool(output_path and os.path.exists(output_path))
+    if produced:
         file_size = os.path.getsize(output_path)
         log_success(f"Slicer output generated: {os.path.basename(output_path)} ({_format_bytes(file_size)})")
     else:
-        log_warning_msg("Slicer completed but output file was not found at expected path")
+        log_failure(
+            f"Export item '{export_item.get('name', 'unnamed')}': slicer exited with 0 "
+            f"but wrote no G-code file at {output_path}"
+        )
 
     if temp_bundle_path and os.path.exists(temp_bundle_path):
         os.unlink(temp_bundle_path)
 
-    return True
+    return produced
 
 
 def build_gui_batch_config(item, source_path, project_root, temp_dir, resolved_bodies):
@@ -886,7 +898,8 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
                 from bom_utils import write_bom_csv  # pylint: disable=import-error
 
                 fields = ["label", "quantity"] + bom_fields if bom_fields else None
-                write_bom_csv(bom_data, bom_output, fields=fields)
+                if not write_bom_csv(bom_data, bom_output, fields=fields):
+                    raise OSError("writing the BOM CSV failed; see the error above")
                 if bom_data:
                     log_success(f"BOM written to: {bom_output} ({len(bom_data)} items)")
                 else:
@@ -895,6 +908,7 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
 
             except Exception as e:
                 logger.exception(f"Error generating BOM #{i}: {e}")
+                record_missing_output(export_name, f"BOM CSV {bom_output}", str(e))
 
     if techdraw_pdf_pending:
         try:
@@ -929,13 +943,14 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
             if pdf_success:
                 log_success(f"TechDraw PDF generated: {os.path.basename(pdf_output)}")
             else:
-                log_warning_msg("TechDraw PDF generation failed")
+                record_missing_output(export_name, f"TechDraw PDF {pdf_output}", "see the errors above")
         except Exception as e:
             logger.exception(f"Error generating TechDraw PDF: {e}")
             results["techdraw"] = {
                 "success": False,
                 "error": str(e),
             }
+            record_missing_output(export_name, f"TechDraw PDF {techdraw_pdf_pending['output']}", str(e))
 
     return results
 
@@ -1032,10 +1047,12 @@ def run_gui_tasks_shared_session(gui_jobs, project_root):
         if gui_result.stderr:
             logger.info(f"Shared GUI stderr summary: {summarize_subprocess_stderr(gui_result.stderr)}")
         if not os.path.exists(result_file):
-            log_warning_msg("Shared GUI run produced no result file")
+            log_failure(f"Shared GUI session produced no result file (exit code {gui_result.returncode})")
             return {}
         with open(result_file, encoding="utf-8") as f:
             payload = json.load(f)
+        if payload.get("error"):
+            log_failure(f"Shared GUI session ended early: {payload['error']}")
         return payload.get("results", {})
 
 
@@ -3010,7 +3027,8 @@ def extract_bom_from_assembly(doc, custom_fields=None, assembly_name=None):
         logger.info(f"Extracted {len(bom)} rows from BomObject")
 
     except Exception as e:
-        logger.exception(f"Error extracting BomObject: {e}")
+        logger.error(f"Error extracting BomObject: {e}")
+        raise
 
     return bom
 
@@ -3136,12 +3154,14 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                         bom.append(bom_item)
 
         except Exception as e:
-            logger.warning(f"Error reading spreadsheet cells: {e}")
+            logger.error(f"Error reading spreadsheet cells: {e}")
+            raise
 
         logger.info(f"Extracted {len(bom)} items from spreadsheet")
 
     except Exception as e:
-        logger.exception(f"Error extracting Spreadsheet BOM: {e}")
+        logger.error(f"Error extracting Spreadsheet BOM: {e}")
+        raise
 
     return bom
 
@@ -3194,7 +3214,8 @@ def extract_bom_from_parts(doc, custom_fields=None):
         logger.info(f"Extracted {len(bom)} parts from document")
 
     except Exception as e:
-        logger.exception(f"Error extracting Parts BOM: {e}")
+        logger.error(f"Error extracting Parts BOM: {e}")
+        raise
 
     return bom
 
@@ -3480,23 +3501,35 @@ def main():
 
             td = res.get("techdraw", {})
             page_pdfs = [p.get("pdf_path") for p in td.get("pages", []) if p.get("pdf_path")]
+            out_dir = job["techdraw"].get("output_dir", "docs")
+            if not os.path.isabs(out_dir):
+                out_dir = os.path.abspath(os.path.join(PROJECT_ROOT or os.getcwd(), out_dir))
+            final_pdf = os.path.join(out_dir, f"{name}.pdf")
+            ok = False
             if page_pdfs:
-                out_dir = job["techdraw"].get("output_dir", "docs")
-                if not os.path.isabs(out_dir):
-                    out_dir = os.path.abspath(os.path.join(PROJECT_ROOT or os.getcwd(), out_dir))
                 os.makedirs(out_dir, exist_ok=True)
-                final_pdf = os.path.join(out_dir, f"{name}.pdf")
                 ok = merge_techdraw_pdfs(page_pdfs, final_pdf, os.path.dirname(page_pdfs[0]))
                 if ok:
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
+            if job["techdraw"].get("enabled") and not (ok and td.get("success")):
+                if not res:
+                    reason = "no result from the shared GUI session for this item (the session ended early)"
+                elif not page_pdfs or not td.get("success"):
+                    reason = f"TechDraw page export failed: {td.get('error') or td.get('pages')}"
                 else:
-                    log_warning_msg(f"TechDraw PDF merge failed for {name}")
+                    reason = "PDF merge failed"
+                record_missing_output(name, f"TechDraw PDF {final_pdf}", reason)
             if job["techdraw"].get("temp_dir"):
                 shutil.rmtree(job["techdraw"]["temp_dir"], ignore_errors=True)
 
     run_stats["total_seconds"] = time.time() - run_start
     log_section("Run Statistics")
     logger.info(summarize_run_stats(run_stats))
+    if missing_outputs:
+        log_failure(f"{len(missing_outputs)} configured output(s) not produced:")
+        for entry in missing_outputs:
+            log_failure(f"  {entry}")
+        sys.exit(1)
     sys.exit(0)
 
 

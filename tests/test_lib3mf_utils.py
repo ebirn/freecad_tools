@@ -866,5 +866,17 @@ class TestTransformFieldsLayout:
         assert result.Fields[2][2] == pytest.approx(1.0, abs=1e-6)
 
 
+class TestMetadataFailureFails3MF:
+    """A metadata error fails the 3MF instead of writing it without the metadata (#51)."""
+
+    def test_metadata_error_raises(self):
+        import lib3mf_utils
+
+        model = MagicMock()
+        model.GetMetaDataGroup.return_value.AddMetaData.side_effect = RuntimeError("bad key")
+        with pytest.raises(RuntimeError, match="bad key"):
+            lib3mf_utils.add_metadata_to_model(model, {"Project": "p"})
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

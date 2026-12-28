@@ -449,7 +449,8 @@ def add_metadata_to_model(model, metadata: dict | None = None) -> None:
                 logger.debug(f"Adding metadata: {key} = {value}")
                 metadata_group.AddMetaData(key, str(value))
     except Exception as e:
-        logger.warning(f"Failed to add metadata to model: {e}")
+        logger.error(f"Failed to add metadata to model: {e}")
+        raise
 
 
 def create_3mf_from_stls(

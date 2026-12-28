@@ -1801,6 +1801,16 @@ cat fc_export.log
 - Body has no shape/geometry
 - Permissions issue with output directory
 
+### "configured output(s) not produced"
+
+A configured TechDraw PDF or BOM CSV was not written. The export of the other items continues, then the run
+exits non-zero and lists each missing output as `<item>: <output> <path>`. The errors above the list give the
+cause, for example `GUI export produced no result file. Exit code: -6` (the FreeCAD GUI process crashed). In
+`--gui-session run`, the message "no result from the shared GUI session" means that the shared GUI session
+ended before it got to that item; run with `--gui-session item` to isolate the item that ends it. A slicer run
+that writes no G-code file also fails the export. Screenshot failures stay warnings and do not change the exit
+code.
+
 ### STL files too large
 
 Adjust tessellation (mesh quality):

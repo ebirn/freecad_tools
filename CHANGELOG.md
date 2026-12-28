@@ -37,6 +37,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- A configured output that is not produced now fails the run with a non-zero exit code. Before, these runs
+  exited 0 and CI stayed green without the file: a TechDraw PDF that failed (also when the GUI process crashed
+  or no TechDraw page was exported), a BOM CSV that could not be extracted or written, a slicer run that exited
+  0 without a G-code file, and an error while writing 3MF metadata. In `--gui-session run`, a TechDraw job that
+  gets no result because the shared GUI session ended early also fails the run. A failed TechDraw PDF or BOM CSV
+  does not stop the other items; at the end the run lists each missing output with its item name. A BOM
+  extraction error no longer writes an empty or partial CSV. Screenshot failures stay warnings (#51).
 - `--dry-run` now fails on unknown top-level config keys (`x-` extension keys are allowed) and on the removed
   `macros.generate_variant_configs.param1_name`/`param1_values` keys, which generate nothing since v0.6.0.
 - `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
