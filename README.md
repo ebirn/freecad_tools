@@ -68,7 +68,9 @@ python3 tools/export.py
 python3 tools/export.py path/to/config.yml
 python3 tools/export.py --config path/to/config.yml
 
-# Validate config without exporting
+# Validate config without exporting: opens each source document and checks every
+# configured name (bodies, screenshots.bodies, techdraw.pages, bom.assembly,
+# bom.spreadsheet_name), reports all missing names, exits non-zero if any is missing
 python3 tools/export.py path/to/config.yml --dry-run
 
 # Build slicer commands but do not execute slicers
@@ -106,7 +108,7 @@ python3 tools/export.py --help
 |--------|-------|-------------|
 | `--config PATH` | `-c PATH` | Specify YAML config file path |
 | `--verbose` | `-v` | Enable debug logging output |
-| `--dry-run` | | Validate config without performing export |
+| `--dry-run` | | Validate config and check all configured names in the source documents, without export |
 | `--slicer-dry-run` | | Build slicer commands but skip slicer execution |
 | `--name NAME` | `-n NAME` | Export only the item with this name (from multi-item config) |
 | `--list-exports` | | Print available export item names and exit |
@@ -1511,14 +1513,16 @@ which freecadcmd
 where freecadcmd.exe
 ```
 
-### "Body not found" warning
+### "Body not found" error
 
-The body name in config doesn't match:
+A body in `bodies` does not exist in the source document, has no shape, or cannot be exported. The export
+fails with a non-zero exit code and writes no 3MF file for that item (a 3MF of that item from an earlier run
+is removed). An empty body (null shape) counts as "no shape". The error names the export item, the
+source file and the body, and lists the available bodies as `Label (Name)`. `--dry-run` reports the same
+error for every wrong name of all items in one run.
 
-**Solution**: Check the exact name in FreeCAD:
-- In FreeCAD tree, right-click body → Properties
-- Look for "Label" or "Name"
-- Use the Label (user-friendly name) in config
+**Solution**: Use the Name or the Label from the error's list of available bodies (Name is matched first,
+then Label). In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
 
 ### "3MF file not created"
 
