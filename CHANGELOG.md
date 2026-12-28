@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `export.py --batch FILE` runs several export configs as one queue, one subprocess per job, with per-job
+  status and duration, a final summary, `--continue-on-error`, and `--jobs N` for bounded parallelism (#14).
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

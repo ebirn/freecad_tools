@@ -96,6 +96,9 @@ python3 tools/export.py path/to/config.yml --gui-session run
 # Redirect all generated outputs (prints/docs/images/bom/gcode)
 python3 tools/export.py path/to/config.yml --output-root generated
 
+# Run several configs as one queue (see "Batch Runs")
+python3 tools/export.py --batch batch.yml --jobs 2 --continue-on-error
+
 # Show help
 python3 tools/export.py --help
 ```
@@ -114,6 +117,9 @@ python3 tools/export.py --help
 | `--screenshots-only` | | Run screenshot tasks only, skip 3MF and TechDraw |
 | `--gui-session MODE` | | GUI batching mode: `item` (default) or `run` (shared GUI session for all queued GUI jobs) |
 | `--output-root PATH` | | Override base output directory for generated files |
+| `--batch FILE` | | Run every job in a batch YAML file (see "Batch Runs") |
+| `--jobs N` | `-j N` | Batch mode: run up to N jobs in parallel (default: 1) |
+| `--continue-on-error` | | Batch mode: keep running remaining jobs after a job fails |
 | `--help` | `-h` | Show usage information |
 
 **GUI Session Modes**:
@@ -364,6 +370,31 @@ With this config, files resolve under `generated/`:
 - `generated/docs/Demo.pdf`
 - `generated/docs/images/...`
 - `generated/docs/bom.csv`
+
+### Batch Runs
+
+Run several export configs (also from different projects) as one queue. Each job runs
+`export.py` in its own subprocess, exactly like a separate manual run:
+
+```yaml
+# batch.yml - relative paths resolve against this file's directory
+jobs:
+  - config: project_a/.freecad_tools/config.yml
+    output_root: generated/a        # optional, same as --output-root
+  - config: project_b/export_config.yml
+```
+
+```bash
+python3 tools/export.py --batch batch.yml                      # sequential, stop at first failure
+python3 tools/export.py --batch batch.yml --continue-on-error  # run all jobs
+python3 tools/export.py --batch batch.yml -j 2                 # up to 2 jobs in parallel
+```
+
+- Each job uses its project root: the parent of `.freecad_tools/`, else the config's directory.
+- Each job logs its status (`pending`, `running`, `success`, `failed`, or `skipped` after an earlier
+  failure) and its duration. A summary of all jobs follows at the end.
+- The exit code is `1` if any job failed, else `0`.
+- With `--jobs` greater than 1, the output of the jobs is interleaved.
 
 ---
 

@@ -20,6 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    from tools import batch_runner
+except ImportError:  # run as a script: tools/ is on sys.path
+    import batch_runner
+
 
 def get_config_candidates():
     """Return config auto-discovery candidates in priority order."""
@@ -108,6 +113,24 @@ def parse_args():
         default=None,
         help="Override output base directory for generated files",
     )
+    parser.add_argument(
+        "--batch",
+        type=str,
+        default=None,
+        help="Run every job listed in this batch YAML file (see README)",
+    )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=1,
+        help="Batch mode: number of jobs to run in parallel (default: 1)",
+    )
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help="Batch mode: keep running remaining jobs after a job fails",
+    )
     return parser.parse_args()
 
 
@@ -127,6 +150,9 @@ def main():
 
     logging.basicConfig(level=log_level, format="%(levelname)s: %(message)s")
     logger = logging.getLogger(__name__)
+
+    if args.batch:
+        sys.exit(batch_runner.run_batch(Path(args.batch), jobs=args.jobs, continue_on_error=args.continue_on_error))
 
     # Determine the script directory
     SCRIPT_DIR = Path(__file__).parent.absolute()  # noqa: N806
