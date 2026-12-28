@@ -16,6 +16,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
+  the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback
+  (#54).
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
   the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
 

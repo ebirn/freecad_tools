@@ -1969,11 +1969,19 @@ def load_config():
     return result
 
 
+def corrupt_fcstd_message(source, error):
+    """Error text for an FCStd file that FreeCAD cannot open."""
+    return f"cannot open '{source}': the file is corrupt or not a readable FCStd file ({error})"
+
+
 def check_item_names(item):
     """Open the item's source document and return a problem string for each configured name that is missing."""
     export_name = item.get("name", "export")
     source = item["source"]
-    doc = FreeCAD.open(source)
+    try:
+        doc = FreeCAD.open(source)
+    except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+        return [f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}"]
     try:
         bodies = body_specs_to_identifiers(item.get("bodies", []))
         problems = [f"body {p}" for p in find_unresolved_names(doc, bodies, need_shape=True)]
@@ -3163,9 +3171,13 @@ def main():
             sys.exit(1)
 
         log_action(f"Opening document: {source}")
+        open_start = time.time()
         try:
-            open_start = time.time()
             doc = FreeCAD.open(source)
+        except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+            log_failure(f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}")
+            sys.exit(1)
+        try:
             doc_name = doc.Name  # Save the name before closing
             logger.debug(f"Opened document {doc_name}")
             logger.debug(

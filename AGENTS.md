@@ -370,10 +370,10 @@ export:
    see `tools/fc_export.py` (`_find_freecad_gui_binary` and the interpreter search list around
    `/opt/freecad/...`, `/usr/bin/freecadcmd`, `/usr/local/bin/freecadcmd`).
 
-3. **Error Recovery**: Malformed/corrupt `.FCStd` files are only caught by a single broad
-   `except Exception` around the whole per-item export body (not a targeted, specific error path), and
-   there is no regression test for this case — see
-   [#54](https://github.com/ebirn/freecad_tools/issues/54).
+3. **Error Recovery**: Not a limitation since
+   [#54](https://github.com/ebirn/freecad_tools/issues/54). A malformed/corrupt `.FCStd` file fails with a
+   specific "corrupt or not a readable FCStd file" error from a `try`/`except` scoped to `FreeCAD.open()`, in
+   the export and in `--dry-run`. Regression fixture: `tests/corrupt_truncated.FCStd`.
 
 ### Potential Enhancements
 1. **Multi-Document Support**: Export from multiple FCStd files in one config

@@ -1986,5 +1986,41 @@ class TestDryRunChecksNames:
         assert [p.name for p in tmp_path.iterdir()] == ["a.FCStd"]
 
 
+class TestCorruptFcstd:
+    """A corrupt or unreadable FCStd file gives a specific error and a clean exit (#54)."""
+
+    def _main(self, tmp_path, dry_run):
+        source = tmp_path / "broken.FCStd"
+        source.write_bytes(b"PK\x03\x04truncated")
+        exports = [{"name": "one", "source": str(source), "bodies": ["Body"]}]
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.FreeCAD.open", side_effect=OSError(f"Error reading compression file: {source}")),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.logger.exception") as mock_exception,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return source, mock_exit, _error_text(mock_error), mock_exception
+
+    def test_export_reports_corrupt_file(self, tmp_path):
+        source, mock_exit, text, mock_exception = self._main(tmp_path, dry_run=False)
+
+        mock_exit.assert_called_once_with(1)
+        assert "corrupt" in text and str(source) in text
+        mock_exception.assert_not_called()  # not the generic catch-all path
+
+    def test_dry_run_reports_corrupt_file(self, tmp_path):
+        source, mock_exit, text, _ = self._main(tmp_path, dry_run=True)
+
+        mock_exit.assert_called_once_with(1)
+        assert "corrupt" in text and str(source) in text
+        assert "Config validation failed:" not in text  # not the generic dry-run catch-all
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
