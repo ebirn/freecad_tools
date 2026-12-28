@@ -75,6 +75,14 @@
         "output": {"type": ["string", "null"]},
         "template": {"type": ["string", "null"]},
         "keep_stl": {"type": ["boolean", "null"]},
+        "plate": {
+          "description": "Print bed for the plate check: size is [x, y] in mm.",
+          "type": ["object", "null"],
+          "required": ["size"],
+          "properties": {
+            "size": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}
+          }
+        },
         "stl_output_dir": {"type": ["string", "null"]},
         "metadata": {"$ref": "#/$defs/offOrMapping"},
         "techdraw_source": {"type": ["string", "null"], "description": "all | config"},

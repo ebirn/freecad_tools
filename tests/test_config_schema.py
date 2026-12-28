@@ -120,6 +120,19 @@ def test_rejects_malformed_rotation(rotation):
     assert all(list(e.absolute_path)[:4] == ["export", 0, "bodies", 1] for e in errors)
 
 
+@pytest.mark.parametrize("plate", [{}, {"size": [180]}, {"size": [180, 0]}, {"size": "180x180"}, [180, 180]])
+def test_rejects_malformed_plate(plate):
+    config = _valid_item()
+    config["export"][0]["plate"] = plate
+    assert _errors(config)
+
+
+def test_accepts_plate():
+    config = _valid_item()
+    config["export"][0]["plate"] = {"size": [180, 180.5]}
+    assert not _errors(config)
+
+
 def test_validate_config_schema_reports_yaml_path(tmp_path):
     config_file = tmp_path / "config.yml"
     config_file.write_text(
