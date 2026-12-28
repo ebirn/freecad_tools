@@ -35,6 +35,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   and `tag.yml`; README input tables for both reusable workflows; pinning of workflow and `container_image`;
   `techdraw_source` and `screenshot_source` reference; correct workflow, job and image tag names, pre-commit
   install command and example path. `tests/test_docs_examples.py` keeps these correct.
+- A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
+  the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback.
+  The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in
+  part (with empty bodies) is reported too. A file without read permission gives "cannot read (permission
+  denied)" (#54).
 
 ## [v0.6.0] - 2026-06-02
 

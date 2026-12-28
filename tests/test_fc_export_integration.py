@@ -707,5 +707,47 @@ class TestMissingBodyIntegration:
         assert "Cube (Body)" in text  # available bodies listed
 
 
+class TestCorruptFcstdIntegration:
+    """Real FreeCAD on a truncated FCStd fixture gives a specific error and exit 1 (#54)."""
+
+    CORRUPT = Path(__file__).parent / "corrupt_truncated.FCStd"
+
+    def _main(self, dry_run, source=None):
+        exports = [{"name": "broken", "source": str(source or self.CORRUPT), "bodies": ["Body", "Body001"]}]
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.logger.exception") as mock_exception,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        mock_exception.assert_not_called()
+        return "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+    @skip_if_no_freecad
+    def test_export_reports_corrupt_file(self):
+        text = self._main(dry_run=False)
+        assert "corrupt" in text and "corrupt_truncated.FCStd" in text
+
+    @skip_if_no_freecad
+    def test_dry_run_reports_corrupt_file(self):
+        text = self._main(dry_run=True)
+        assert "corrupt" in text and "corrupt_truncated.FCStd" in text
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_partly_loadable_truncated_file_is_reported(self, example_fcstd_file, tmp_path, dry_run):
+        """FreeCAD loads an 8300-byte cut of example.FCStd in part, without raising."""
+        source = tmp_path / "cut8300.FCStd"
+        source.write_bytes(example_fcstd_file.read_bytes()[:8300])
+        text = self._main(dry_run=dry_run, source=source)
+        assert "corrupt" in text and "cut8300.FCStd" in text
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
