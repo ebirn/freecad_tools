@@ -9,6 +9,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
   the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
+- Documentation works without another repository (#63): caller workflows `examples/workflows/ci.yml`, `nightly.yml`
+  and `tag.yml`; README input tables for both reusable workflows; pinning of workflow and `container_image`;
+  `techdraw_source` and `screenshot_source` reference; correct workflow, job and image tag names, pre-commit
+  install command and example path. `tests/test_docs_examples.py` keeps these correct.
 
 ## [v0.6.0] - 2026-06-02
 
