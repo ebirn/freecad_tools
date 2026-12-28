@@ -94,8 +94,6 @@ freecad_tools/
 │   ├── generate_variant_configs.py    # Generate variant parameter configs
 │   └── variant_array_assignment.py    # Manage array-based variants
 ├── templates/                         # Templates for projects
-│   ├── pre-commit-config.yaml.example # pre-commit config template
-│   ├── export.yml.example             # Export config template
 │   └── template_print_settings.3mf   # PrusaSlicer settings template
 ├── tests/                             # Test suite
 └── tools/                             # Python tools
@@ -449,8 +447,11 @@ export:
 Consumer-facing reusable workflows in this repository:
 
 - `.github/workflows/reusable-build-3mf-artifacts.yml`
-- `.github/workflows/reusable-publish-nightly-release.yml`
-- `.github/workflows/reusable-publish-tagged-release.yml`
+- `.github/workflows/reusable-publish-release.yml` (nightly with `is_rolling_release: true`, versioned with `false`)
+
+Caller examples for consumer repositories are in `examples/workflows/`. `tests/test_docs_examples.py` checks
+them and the README input tables against the `workflow_call` inputs: when you add or change an input,
+update the README table in the same change.
 
 Agent guidance when editing these workflows:
 
@@ -588,14 +589,14 @@ Practical learnings from implementing TechDraw export and body screenshot genera
 
 - This directory is git-ignored (has its own `.gitignore` that excludes everything)
 - **NEVER write test output into `examples/`** — that directory is for curated reference files only
-- Integration test configs (e.g., `examples/export_techdraw_test.yml`) should write output to `test_output/`
+- Integration test configs (e.g., `tests/export_test_config.yml`) should write output to `test_output/`
 - Pytest tests should use `tempfile.TemporaryDirectory()` or `test_output/`
 - Temporary research/debug scripts should NOT be committed to `examples/`
 
 ```bash
 # Run integration test from project root
-python3 tools/export.py examples/export_techdraw_test.yml
-# Output goes to test_output/assembly_test.3mf, test_output/bom.csv, etc.
+python3 tools/export.py tests/export_test_config.yml
+# Output goes to test_output/
 ```
 
 ### Testing
@@ -619,14 +620,14 @@ Located in `examples/` directory:
 
 - **`example.FCStd`** - Sample FreeCAD document for testing exports
   - Contains simple geometry to test the full export pipeline
-  - Use with `examples/export_config.yml.example.yml` for testing
+  - Use with `examples/config.yml` for testing
 
 - **`example.3mf`** - Sample 3MF output for reference/testing
   - Shows expected structure of generated 3MF files
   - Can inspect with `unzip -l example.3mf` to view internal structure
 
-- **`export_config.yml.example.yml`** - Template export configuration
-  - Copy to `.freecad_tools/export.yml` in your test project
+- **`config.yml`** - Template export configuration
+  - Copy to `.freecad_tools/config.yml` in your test project
   - Update paths to point to your FCStd files
   - Shows all available config options with comments
 
@@ -642,11 +643,12 @@ mkdir test_project
 cd test_project
 
 # 2. Copy example configs
-cp ../freecad_tools/examples/export_config.yml.example.yml .freecad_tools/export.yml
+mkdir -p .freecad_tools
+cp ../freecad_tools/examples/config.yml .freecad_tools/config.yml
 cp ../freecad_tools/examples/example.FCStd .
 
-# 3. Update export.yml to reference example.FCStd
-# Edit .freecad_tools/export.yml and update:
+# 3. Update config.yml to reference example.FCStd
+# Edit .freecad_tools/config.yml and update:
 #   source: example.FCStd
 #   bodies: [Body, Body001, ...]  (check with FreeCAD GUI)
 
@@ -700,7 +702,7 @@ pip install pre-commit
 
 # Install hooks into git
 pre-commit install
-pre-commit install --hook-stage pre-push  # Install push-stage hooks
+pre-commit install --hook-type pre-push  # Install push-stage hooks
 
 # Test hooks on all files
 pre-commit run --all-files
@@ -905,7 +907,7 @@ python -m pytest tests/test_3mf.py -v
 | `example.FCStd` | `examples/` | Sample FreeCAD document |
 | `example.3mf` | `examples/` | Reference 3MF output |
 | `default.3mf` | `examples/` | Template 3MF with metadata |
-| `export_config.yml.example.yml` | `examples/` | Comprehensive config example |
+| `config.yml` | `examples/` | Comprehensive config example |
 | `template_print_settings.3mf` | `templates/` | Printer settings template |
 
 Shared fixtures in `tests/conftest.py` provide paths to all test data.
@@ -1114,7 +1116,7 @@ When the user asks to cut a release:
 
 When working on this project:
 - Check existing log output first (very verbose debug logging in place)
-- Review `export_config.yml.example` for all available options
+- Review `examples/config.yml` for all available options
 - Test with sample files before modifying core logic
 - Preserve backward compatibility with existing configs
 

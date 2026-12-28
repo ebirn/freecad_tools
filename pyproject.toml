@@ -40,6 +40,8 @@ source = ["tools"]
 branch = true
 
 [tool.coverage.report]
+# Floor for the unit tests in CI. Raise it when coverage rises; never lower it.
+fail_under = 47
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",
