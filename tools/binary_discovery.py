@@ -90,8 +90,9 @@ def _with_override(env, var, paths):
     override = env.get(var)
     if not override:
         return paths
-    if not os.path.exists(override):
-        logger.warning("%s=%s does not exist; falling back to auto-discovery", var, override)
+    if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+        logger.warning("%s=%s is not an executable file; falling back to auto-discovery", var, override)
+        return paths
     return [override] + paths
 
 

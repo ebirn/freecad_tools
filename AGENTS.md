@@ -318,7 +318,8 @@ Get feedback from the operator before continuing.
 - **FreeCAD**: External tool, invoked via `/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd` (macOS) or system `freecadcmd`
 - **Binary discovery**: all search paths for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer live in
   `tools/binary_discovery.py` (stdlib only, unit-tested in `tests/test_binary_discovery.py`). Env overrides
-  `FREECAD_CMD` / `FREECAD_GUI_BINARY` and the `slicer.binary` config key win over auto-discovery.
+  `FREECAD_CMD` / `FREECAD_GUI_BINARY` (only if they name an executable file) and the `slicer.binary`
+  config key win over auto-discovery.
 - **Windows**: discovery searches `%PROGRAMFILES%\FreeCAD*\bin`, `%LOCALAPPDATA%\Programs\FreeCAD*\bin`,
   `%PROGRAMFILES%\Prusa3D\PrusaSlicer` and `%PROGRAMFILES%\OrcaSlicer` (only when `os.name == "nt"`). This is
   unit-tested only; no Windows CI runner exercises a real export, so treat Windows as untested.
