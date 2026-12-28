@@ -40,6 +40,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      # The job has no checkout, so gh needs the repository from the environment.
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Download PyPI distributions
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -49,12 +51,14 @@ jobs:
 
       - name: Attach PyPI distributions to GitHub Release
         shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
 
           release_tag="${GITHUB_REF_NAME:-}"
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            release_tag="${{ inputs.release_tag }}"
+            release_tag="${INPUT_RELEASE_TAG:-}"
           fi
           if [[ -z "$release_tag" ]]; then
             echo "release_tag is required for manual non-dry-run releases" >&2
@@ -82,10 +86,13 @@ jobs:
             echo '```'
           } > release-notes.md
 
-          if gh release view "$release_tag" >/dev/null 2>&1; then
+          # Keep notes that a maintainer wrote: set the generated notes only on a new release or an empty body.
+          if ! gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release create "$release_tag" --title "$release_tag" --notes-file release-notes.md
+          elif [[ -z "$(gh release view "$release_tag" --json body --jq .body)" ]]; then
             gh release edit "$release_tag" --notes-file release-notes.md
           else
-            gh release create "$release_tag" --title "$release_tag" --notes-file release-notes.md
+            echo "Release $release_tag already has notes; keeping them."
           fi
 
           gh release upload "$release_tag" dist/* --clobber

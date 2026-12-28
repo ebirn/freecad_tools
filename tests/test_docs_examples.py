@@ -354,6 +354,14 @@ def test_caller_uses_existing_inputs_and_permissions(path):
             )
         for key, value in CALLER_SPEC[path.name]["with"].items():
             assert (job.get("with") or {}).get(key) is value, f"{path.name}: {key} must be {value}"
+        ref = match.group(2)
+        if re.fullmatch(r"v\d+\.\d+\.\d+", ref):
+            # A release ref pins the image of the same release (README "Pinning")
+            image = (job.get("with") or {}).get("container_image")
+            assert image == f"ghcr.io/ebirn/freecad_tools:freecad-{ref}", f"{path.name}: container_image {image}"
+            assert ref not in TAGS_WITHOUT_IMAGE, f"{path.name}: no image exists for {ref}"
+            git_tags = _git_tags()
+            assert not git_tags or ref in git_tags, f"{path.name}: {ref} is not a git tag"
         missing = sorted(k for k, v in inputs.items() if v.get("required") and k not in (job.get("with") or {}))
         assert not missing, f"{path.name}: required inputs missing: {missing}"
         granted = job.get("permissions", top_permissions)

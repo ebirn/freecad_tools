@@ -18,6 +18,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   workflow runs `tools/release_validator.py`, where `skip_if_no_freecad` is defined, which property type
   `set_body_property` takes, and that `keep_stl` needs `stl_output_dir`. A test checks that every README link
   and anchor resolves.
+- The caller workflows in `examples/workflows/` pin the reusable workflows to `@v0.7.0` and set
+  `container_image: ghcr.io/ebirn/freecad_tools:freecad-v0.7.0`. Before, they used `@main` and the
+  `freecad-latest` image. `examples/pre-commit-config.yaml.example` uses `rev: v0.7.0` (before: `v0.6.0`).
+- README "Installation" installs the release from GitHub (`pip install
+  git+https://github.com/ebirn/freecad_tools@v0.7.0` or the release wheel). The package is not on PyPI yet,
+  so `pip install freecad-tools` failed.
+
+### Fixed
+
+- `release.yml` keeps the notes of an existing GitHub release. Before, each run replaced them with generated
+  notes. It sets the generated notes only on a new release or a release with empty notes, and it still
+  replaces the assets.
+- `release.yml` reads the `release_tag` input from the environment and passes the repository to `gh`. Before,
+  the input was expanded into the script, and `gh` had no repository because the job has no checkout.
 
 ## [v0.7.0] - 2026-12-29
 

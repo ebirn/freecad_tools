@@ -2,6 +2,7 @@
 """Fake `gh` for workflow step tests: records each call and keeps release state in a JSON file.
 
 State file ($FAKE_GH_STATE): {"tags": {tag: sha}, "releases": {tag: {"prerelease": bool, "assets": [names]}}}
+A release can also have "body" (its notes): `--notes-file` sets it, `view --json body` prints it.
 Call log ($FAKE_GH_LOG): one JSON list of arguments per line.
 $FAKE_GH_FAIL: a command prefix (for example "release upload") that exits 1 without changing state.
 $FAKE_GH_DROP_UPLOAD: an asset name that `release upload` reports as uploaded but does not store.
@@ -82,13 +83,19 @@ def main(args):
             return 1
         if _flag(args, "--json") == "assets":
             print("\n".join(releases[tag]["assets"]))
+        elif _flag(args, "--json") == "body":
+            print(releases[tag].get("body", ""))
     elif cmd[1] == "create":
         tag = pos[0]
         tags.setdefault(tag, _flag(args, "--target") or DEFAULT_BRANCH_SHA)
         releases[tag] = {"prerelease": "--prerelease" in args, "assets": []}
+        if "--notes-file" in args:
+            releases[tag]["body"] = Path(_flag(args, "--notes-file")).read_text(encoding="utf-8")
     elif cmd[1] == "edit":
         if "--prerelease" in args:
             releases[pos[0]]["prerelease"] = True
+        if "--notes-file" in args:
+            releases[pos[0]]["body"] = Path(_flag(args, "--notes-file")).read_text(encoding="utf-8")
     elif cmd[1] == "upload":
         assets = releases[pos[0]]["assets"]
         for name in (_stored_name(Path(a).name) for a in pos[1:]):

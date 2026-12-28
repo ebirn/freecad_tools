@@ -770,3 +770,54 @@ class TestCleanupGuards:
         assert result.returncode == 0, result.stderr
         assert _deletes(repo) == []
         assert "hand.txt" in repo.state["releases"]["nightly"]["assets"]
+
+
+# --- release.yml: the GitHub release of freecad_tools itself ---------------
+
+SELF_RELEASE = Path(__file__).parent.parent / ".github" / "workflows" / "release.yml"
+
+
+def _self_release(tmp_path, releases, event="push", release_tag=""):
+    """Run the `run:` step of the github-release job against the fake gh, with dist/ already downloaded."""
+    job = yaml.safe_load(SELF_RELEASE.read_text())["jobs"]["github-release"]
+    step = next(s for s in job["steps"] if "run" in s)
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "freecad_tools-1.0.0.tar.gz").write_text("sdist")
+    (tmp_path / "gh-state.json").write_text(json.dumps({"tags": {}, "releases": releases}))
+    (tmp_path / "gh-calls.log").write_text("")
+    ref = "main" if event == "workflow_dispatch" else "v1.0.0"
+    env = _base_env(tmp_path, {"GITHUB_REF_NAME": ref, "GITHUB_EVENT_NAME": event})
+    env.update({k: _expand(v, {"release_tag": release_tag}) for k, v in step.get("env", {}).items()})
+    result = _run_script(step["run"], tmp_path, env)
+    state = json.loads((tmp_path / "gh-state.json").read_text())
+    return result, state["releases"]["v1.0.0"]
+
+
+class TestSelfRelease:
+    def test_new_release_gets_generated_notes(self, tmp_path):
+        result, release = _self_release(tmp_path, {})
+
+        assert result.returncode == 0, result.stderr
+        assert release["body"].startswith("# Release v1.0.0")
+        assert sorted(release["assets"]) == ["freecad_tools-1.0.0.tar.gz", "pypi-checksums.sha256"]
+
+    def test_existing_notes_are_kept(self, tmp_path):
+        hand_written = {"prerelease": False, "assets": [], "body": "Hand-written notes"}
+
+        result, release = _self_release(tmp_path, {"v1.0.0": hand_written})
+
+        assert result.returncode == 0, result.stderr
+        assert release["body"] == "Hand-written notes"
+        assert "pypi-checksums.sha256" in release["assets"]
+
+    def test_empty_notes_are_replaced(self, tmp_path):
+        result, release = _self_release(tmp_path, {"v1.0.0": {"prerelease": False, "assets": [], "body": ""}})
+
+        assert result.returncode == 0, result.stderr
+        assert release["body"].startswith("# Release v1.0.0")
+
+    def test_manual_run_takes_the_tag_from_the_input(self, tmp_path):
+        result, release = _self_release(tmp_path, {}, event="workflow_dispatch", release_tag="v1.0.0")
+
+        assert result.returncode == 0, result.stderr
+        assert release["body"].startswith("# Release v1.0.0")

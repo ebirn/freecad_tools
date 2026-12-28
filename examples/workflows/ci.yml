@@ -1,7 +1,7 @@
 # CI for a FreeCAD project that uses freecad_tools: validates the export config.
 # Copy to .github/workflows/ci.yml and change the config path if necessary.
 # dry_run: true checks the config and the source files; it writes no files.
-# @main: see the comment in nightly.yml.
+# Pinned to v0.7.0: see the comment in nightly.yml.
 name: CI
 
 "on":
@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   validate-export:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-build-3mf-artifacts.yml@main
+    uses: ebirn/freecad_tools/.github/workflows/reusable-build-3mf-artifacts.yml@v0.7.0
     with:
+      container_image: ghcr.io/ebirn/freecad_tools:freecad-v0.7.0
       config_path: .freecad_tools/config.yml
       dry_run: true
