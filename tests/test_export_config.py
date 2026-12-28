@@ -1541,5 +1541,49 @@ class TestScreenshotConfigSection:
         assert isinstance(screenshots, bool)
 
 
+class TestPlateConfigValidation:
+    """Tests for the optional plate setting (#64)."""
+
+    def test_no_plate_is_valid(self):
+        assert fc_export.validate_plate_config({"name": "a"}) == (True, None)
+
+    def test_valid_plate_size(self):
+        assert fc_export.validate_plate_config({"name": "a", "plate": {"size": [180, 180.5]}}) == (True, None)
+
+    @pytest.mark.parametrize(
+        "plate",
+        [
+            {},
+            {"size": [180]},
+            {"size": [180, 180, 10]},
+            {"size": [0, 180]},
+            {"size": [-5, 180]},
+            {"size": ["180", 180]},
+            {"size": [True, 180]},
+            {"size": "180x180"},
+            [180, 180],
+        ],
+    )
+    def test_invalid_plate_is_rejected(self, plate):
+        is_valid, error = fc_export.validate_plate_config({"name": "a", "plate": plate})
+        assert is_valid is False
+        assert "plate.size" in error
+        assert "'a'" in error
+
+    def test_load_config_rejects_invalid_plate(self, tmp_path):
+        config_file = tmp_path / "config.yml"
+        config_file.write_text(
+            yaml.dump({"export": [{"name": "a", "source": "a.FCStd", "bodies": ["Body"], "plate": {"size": [180]}}]})
+        )
+        with (
+            patch.object(fc_export, "CONFIG_FILE", str(config_file)),
+            patch.object(fc_export, "PROJECT_ROOT", str(tmp_path)),
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.load_config()
+        mock_exit.assert_called_once_with(1)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
