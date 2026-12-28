@@ -979,6 +979,21 @@ MyProject/
 
 ### Configuration Schema
 
+The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. `--dry-run` validates the
+config against it in addition to the existing checks, and reports each problem with its location, for example
+`Config schema error: export[0].bodies[2].rotation: 'angle' is a required property`. Unknown top-level keys are
+errors; unknown keys inside export items and macro sections are allowed.
+
+For editor completion and validation (VS Code with the YAML extension, or any yaml-language-server client), add
+this first line to `.freecad_tools/config.yml`:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json
+```
+
+A top-level `$schema: <url>` key also works. To pin a version, replace `main` with a release tag that includes the
+schema.
+
 ```yaml
 export:
   - name: ExportName                      # Required: used for output filename

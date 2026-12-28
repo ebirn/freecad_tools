@@ -39,6 +39,26 @@ def discover_config_file(project_root: Path):
     return None
 
 
+def validate_config_schema(config_path):
+    """Validate a config file against config.schema.json; return 'path: message' strings."""
+    import json
+
+    import jsonschema
+    import yaml
+
+    schema = json.loads((Path(__file__).parent / "config.schema.json").read_text())
+    with open(config_path) as f:
+        try:
+            config = yaml.safe_load(f)
+        except yaml.YAMLError as exc:
+            return [f"<root>: invalid YAML: {exc}"]
+    errors = []
+    for error in jsonschema.Draft202012Validator(schema).iter_errors(config):
+        location = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path).lstrip(".")
+        errors.append(f"{location or '<root>'}: {error.message}")
+    return sorted(errors)
+
+
 def parse_args():
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
@@ -200,8 +220,12 @@ def main():
         if args.output_root:
             fc_args.extend(["--output-root", args.output_root])
 
+        schema_errors = validate_config_schema(CONFIG_FILE) if CONFIG_FILE else []
+        for error in schema_errors:
+            logger.error(f"Config schema error: {error}")
+
         result = subprocess.run(fc_args, env=env, text=True)
-        sys.exit(result.returncode)
+        sys.exit(result.returncode or (1 if schema_errors else 0))
 
     # Normal execution mode
     fc_args = [sys.executable, str(FC_EXPORT_SCRIPT)]

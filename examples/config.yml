@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json
 export:
   # Basic export example - simple body list
   # body_source: config is inferred from bodies list presence (backward compatible)

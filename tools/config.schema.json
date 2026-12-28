@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json",
+  "title": "freecad_tools config (.freecad_tools/config.yml)",
+  "description": "Export items and macro settings for freecad_tools. See README 'Full Configuration Reference'.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string", "description": "Schema reference for editors."},
+    "output_root": {
+      "type": ["string", "null"],
+      "description": "Base directory for relative output paths (output, techdraw/screenshots/slicer output_dir, bom.output)."
+    },
+    "export": {"type": "array", "items": {"$ref": "#/$defs/exportItem"}},
+    "macros": {
+      "type": ["object", "null"],
+      "properties": {
+        "generate_variant_configs": {"$ref": "#/$defs/generateVariantConfigs"},
+        "variant_array_assignment": {"type": ["object", "null"]},
+        "text_stamp": {"type": ["object", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "vector3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "stringList": {"type": "array", "items": {"type": "string"}},
+    "rotation": {
+      "description": "Euler [x, y, z] degrees, or axis/angle {axis: [x, y, z], angle: deg}.",
+      "type": ["array", "object"],
+      "items": {"type": "number"},
+      "minItems": 3,
+      "maxItems": 3,
+      "required": ["axis", "angle"],
+      "properties": {"axis": {"$ref": "#/$defs/vector3"}, "angle": {"type": "number"}}
+    },
+    "bodySpec": {
+      "description": "Body Name or Label, or {body, rotation, position}.",
+      "type": ["string", "object"],
+      "required": ["body"],
+      "properties": {
+        "body": {"type": "string"},
+        "rotation": {"$ref": "#/$defs/rotation"},
+        "position": {"$ref": "#/$defs/vector3"}
+      }
+    },
+    "bom": {
+      "properties": {
+        "source": {"type": "string", "description": "auto | assembly | spreadsheet | parts"},
+        "assembly": {"type": "string"},
+        "output": {"type": "string"},
+        "spreadsheet_name": {"type": "string"},
+        "fields": {"$ref": "#/$defs/stringList"}
+      }
+    },
+    "slicerEngine": {
+      "type": ["object", "null"],
+      "properties": {
+        "printer_profile": {"type": "string"},
+        "print_profile": {"type": "string"},
+        "material_profile": {"type": "string"},
+        "extra_args": {"$ref": "#/$defs/stringList"}
+      }
+    },
+    "exportItem": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "name": {"type": "string"},
+        "source": {"type": "string", "description": "FreeCAD .FCStd file."},
+        "body_source": {"enum": ["config", "properties"]},
+        "bodies": {"type": ["array", "null"], "items": {"$ref": "#/$defs/bodySpec"}},
+        "output": {"type": "string"},
+        "template": {"type": "string"},
+        "keep_stl": {"type": "boolean"},
+        "stl_output_dir": {"type": "string"},
+        "metadata": {"type": ["object", "null"]},
+        "techdraw_source": {"type": "string", "description": "all | config"},
+        "techdraw": {
+          "type": ["object", "null"],
+          "properties": {
+            "pages": {"$ref": "#/$defs/stringList"},
+            "output_dir": {"type": "string"},
+            "format": {"type": "string"},
+            "instructions": {"type": "string"}
+          }
+        },
+        "screenshot_source": {"type": "string", "description": "export | config"},
+        "screenshots": {
+          "description": "true for defaults, or a mapping.",
+          "type": ["boolean", "object", "null"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "output_dir": {"type": "string"},
+            "bodies": {"$ref": "#/$defs/stringList"},
+            "views": {"$ref": "#/$defs/stringList"},
+            "resolution": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+            "background": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 4},
+            "format": {"type": "string"},
+            "composite": {"type": "boolean"}
+          }
+        },
+        "bom": {
+          "description": "One BOM mapping, or a list of them.",
+          "type": ["object", "array", "null"],
+          "$ref": "#/$defs/bom",
+          "items": {"$ref": "#/$defs/bom", "type": "object"}
+        },
+        "slicer": {
+          "type": ["object", "null"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "engine": {"type": "string", "description": "prusa | orca"},
+            "binary": {"type": "string"},
+            "output_dir": {"type": "string"},
+            "output_name": {"type": "string"},
+            "run_after_export": {"type": "boolean"},
+            "dry_run": {"type": "boolean"},
+            "use_config_bundle": {"type": "boolean"},
+            "config_bundle": {"type": "string"},
+            "prusa": {"$ref": "#/$defs/slicerEngine"},
+            "orca": {"$ref": "#/$defs/slicerEngine"}
+          }
+        }
+      }
+    },
+    "generateVariantConfigs": {
+      "type": ["object", "null"],
+      "properties": {
+        "spreadsheet_label": {"type": "string"},
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "values": {"type": ["array", "string", "number", "null"]},
+              "start": {"type": ["number", "string"]},
+              "stop": {"type": ["number", "string"]},
+              "step": {"type": ["number", "string"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}

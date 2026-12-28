@@ -10,6 +10,7 @@ dependencies = [
     "lib3mf==2.5.0",
     "reportlab>=4.0",
     "pypdf>=5.0",
+    "jsonschema>=4.18",
 ]
 
 [project.scripts]
@@ -54,6 +55,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["tools*"]
 exclude = ["hooks*", "macros*", "templates*", "tests*", "examples*"]
+
+[tool.setuptools.package-data]
+tools = ["config.schema.json"]
 
 # Ruff configuration - fast Python linting and formatting
 [tool.ruff]

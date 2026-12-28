@@ -104,6 +104,7 @@ class TestExportMainPassthrough:
             ),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit),
         ):
             mock_run.return_value.returncode = 0
@@ -125,6 +126,7 @@ class TestExportMainPassthrough:
             ),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit),
         ):
             mock_run.return_value.returncode = 0
@@ -144,6 +146,7 @@ class TestExportMainPassthrough:
             ),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit),
         ):
             mock_run.return_value.returncode = 0
