@@ -1383,6 +1383,24 @@ class TestExtractBomFromSpreadsheet:
         bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet, values), custom_fields=["Len"])
         assert bom == [{"label": "Clip", "quantity": 4, "Len": "10.0 mm"}]
 
+    def test_formula_error_gives_empty_value_and_warning(self, caplog):
+        sheet = {"A2": "'Clip", "B2": "=1 / 0", "C2": "=nosuch.x"}
+        values = {"B2": "ERR: division by zero\nin expression: 1 / 0", "C2": "ERR: property not found\nx"}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet, values), custom_fields=["Len"])
+        assert bom == [{"label": "Clip", "quantity": "", "Len": ""}]
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("'BOM'" in m and "B2" in m and "division by zero" in m and "\n" not in m for m in messages)
+        assert any("'BOM'" in m and "C2" in m for m in messages)
+
+    @pytest.mark.parametrize("text", ["nan", "inf", "-inf", "NaN"])
+    def test_non_finite_quantity_kept_as_text(self, text, caplog):
+        sheet = {"A2": "'a", "B2": text}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        assert bom == [{"label": "a", "quantity": text}]
+        assert any("B2" in r.getMessage() for r in caplog.records)
+
     def test_more_than_eight_fields(self):
         fields = [f"f{i}" for i in range(10)]
         sheet = {"A2": "'a", "B2": "1"}

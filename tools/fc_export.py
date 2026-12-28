@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -2845,7 +2846,15 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                         content = sheet_obj.getContents(cell_addr)
                         # Formulas give their computed value; text cells lose FreeCAD's one leading ' marker
                         if content.startswith("="):
-                            rows[row_num][col_letter] = str(sheet_obj.get(cell_addr))
+                            value = str(sheet_obj.get(cell_addr))
+                            # FreeCAD returns a failed formula as an "ERR: ..." string instead of raising
+                            if value.startswith("ERR:"):
+                                logger.warning(
+                                    f"Spreadsheet '{spreadsheet_name}' cell {cell_addr}: formula error "
+                                    f"'{value.splitlines()[0]}', value left empty"
+                                )
+                                value = ""
+                            rows[row_num][col_letter] = value
                         else:
                             rows[row_num][col_letter] = content.removeprefix("'")
                     except Exception as e:
@@ -2865,7 +2874,10 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                         except ValueError:
                             try:
                                 quantity = float(quantity)
+                                if not math.isfinite(quantity):
+                                    raise ValueError("not finite")
                             except ValueError:
+                                quantity = row.get("B", "1")  # keep the text, not the float
                                 logger.warning(
                                     f"Spreadsheet '{spreadsheet_name}' cell B{row_num}: "
                                     f"quantity '{quantity}' is not a number, kept as text"

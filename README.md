@@ -790,7 +790,7 @@ printed parts. Example sheet named `BOM`:
   such as `as needed`, stays as text, and the log shows a warning with the cell.
 - The columns from C onward take the names in `fields`, in that order. The CSV header uses the names as you
   write them in the config. A field without a column stays empty.
-- A formula cell gives its computed value.
+- A formula cell gives its computed value. A formula that fails gives an empty value and a warning.
 
 With this config:
 

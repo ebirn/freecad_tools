@@ -12,7 +12,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - Spreadsheet BOMs no longer show FreeCAD's leading `'` text marker, keep decimal and text quantities (a bad
   quantity no longer drops that row and all rows after it), keep the `fields` spelling as CSV header
   (`Material` was empty before), write the computed value of formula cells, and read more than eight fields.
-  README documents the sheet layout.
+  A failed formula gives an empty value and a warning. `nan` and `inf` quantities stay text. README documents
+  the sheet layout.
 
 ## [v0.6.0] - 2026-06-02
 

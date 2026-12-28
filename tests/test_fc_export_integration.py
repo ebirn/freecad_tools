@@ -264,6 +264,9 @@ class TestBOMExtractionIntegration:
             "C4": "=C2",
             "A5": "Tape",
             "B5": "as needed",
+            "A6": "Broken",
+            "B6": "=1/0",
+            "C6": "=nosuch.x",
         }.items():
             sheet.set(addr, content)
         doc.recompute()
@@ -281,6 +284,7 @@ class TestBOMExtractionIntegration:
             {"label": "Coax, m", "quantity": 1.5, "Material": "RG-316"},
             {"label": "ClipCross", "quantity": 4, "Material": "PVC"},
             {"label": "Tape", "quantity": "as needed"},
+            {"label": "Broken", "quantity": "", "Material": ""},
         ]
 
 
