@@ -3,7 +3,6 @@ import argparse
 import json
 import logging
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +23,12 @@ except ImportError:
         import git_utils
     except ImportError:
         git_utils = None
+
+# tools/ is on sys.path after the git_utils import above; the fallback covers `import tools.fc_export`
+try:
+    import binary_discovery
+except ImportError:
+    from tools import binary_discovery
 
 
 def parse_args():
@@ -408,35 +413,8 @@ def validate_slicer_config(export_item):
 def _resolve_slicer_binary(slicer_config):
     """Resolve slicer executable name/path for selected engine."""
     engine = slicer_config.get("engine")
-    binary_override = slicer_config.get("binary")
-    if binary_override:
-        return binary_override
-
-    if engine == "prusa":
-        candidates = [
-            "prusa-slicer",
-            "PrusaSlicer",
-            "/Applications/Original Prusa Drivers/PrusaSlicer.app/Contents/MacOS/PrusaSlicer",
-            "/Applications/PrusaSlicer.app/Contents/MacOS/PrusaSlicer",
-        ]
-    else:
-        candidates = [
-            "orca-slicer",
-            "OrcaSlicer",
-            "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
-        ]
-
-    for candidate in candidates:
-        if os.path.isabs(candidate):
-            if os.path.exists(candidate):
-                return candidate
-            continue
-
-        resolved = shutil.which(candidate)
-        if resolved:
-            return resolved
-
-    return candidates[0]
+    found = binary_discovery.find_slicer_binary(engine, binary_override=slicer_config.get("binary"))
+    return found or binary_discovery.slicer_search_paths(engine)[0]
 
 
 def _format_slicer_output_name(template, export_name, engine):
@@ -1177,19 +1155,8 @@ except ImportError as e:
     # Try to find FreeCAD Python interpreter
     freecad_interpreter = None
 
-    # Common FreeCAD Python interpreter locations
-    interpreter_paths = [
-        "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
-        "/opt/freecad/usr/bin/freecadcmd",
-        "/opt/freecad/bin/freecadcmd",
-        "/usr/bin/freecadcmd",
-        "/usr/local/bin/freecadcmd",
-    ]
-
-    # PATH fallback for Linux/container installations
-    path_freecadcmd = shutil.which("freecadcmd")
-    if path_freecadcmd and path_freecadcmd not in interpreter_paths:
-        interpreter_paths.append(path_freecadcmd)
+    # $FREECAD_CMD, then common install locations, then PATH (see binary_discovery.py)
+    interpreter_paths = binary_discovery.freecadcmd_search_paths()
 
     for path in interpreter_paths:
         logger.debug(f"Checking for FreeCAD interpreter at: {path}")
@@ -2246,30 +2213,7 @@ def _find_freecad_gui_binary():
     Returns:
         Path to FreeCAD GUI binary, or None if not found
     """
-    gui_paths = [
-        # macOS
-        "/Applications/FreeCAD.app/Contents/MacOS/FreeCAD",
-        # LinuxServer FreeCAD image
-        "/opt/freecad/AppRun",
-        "/opt/freecad/usr/bin/freecad",
-        # Linux common locations
-        "/usr/bin/freecad",
-        "/usr/local/bin/freecad",
-        "/opt/freecad/bin/freecad",
-        # Snap/Flatpak
-        "/snap/freecad/current/bin/freecad",
-    ]
-
-    # Also check env var override
-    env_path = os.environ.get("FREECAD_GUI_BINARY")
-    if env_path and os.path.exists(env_path):
-        return env_path
-
-    for path in gui_paths:
-        if os.path.exists(path):
-            return path
-
-    return None
+    return binary_discovery.find_freecad_gui_binary()
 
 
 def export_techdraw_to_pdf(doc, pages_to_export, output_path, bom_csv_path=None, instructions_path=None, metadata=None):

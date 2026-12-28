@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Binary discovery for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer now lives in
+  `tools/binary_discovery.py` with unit tests for search order and overrides. The `FREECAD_CMD` env var now
+  overrides `freecadcmd` discovery, and Windows install locations are searched when running on Windows.
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

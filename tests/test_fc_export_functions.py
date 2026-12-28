@@ -1190,8 +1190,8 @@ class TestSlicerConfigAndCommands:
     def test_resolve_slicer_binary_prefers_path_candidate(self):
         cfg = {"engine": "prusa"}
         with (
-            patch("fc_export.shutil.which", side_effect=[None, None]),
-            patch("fc_export.os.path.exists", return_value=True),
+            patch("binary_discovery.shutil.which", side_effect=[None, None]),
+            patch("binary_discovery.os.path.exists", return_value=True),
         ):
             resolved = fc_export._resolve_slicer_binary(cfg)
 
@@ -1199,10 +1199,18 @@ class TestSlicerConfigAndCommands:
 
     def test_resolve_slicer_binary_uses_which_when_available(self):
         cfg = {"engine": "orca"}
-        with patch("fc_export.shutil.which", return_value="/usr/local/bin/orca-slicer"):
+        with patch("binary_discovery.shutil.which", return_value="/usr/local/bin/orca-slicer"):
             resolved = fc_export._resolve_slicer_binary(cfg)
 
         assert resolved == "/usr/local/bin/orca-slicer"
+
+    def test_resolve_slicer_binary_falls_back_to_first_name_when_not_found(self):
+        with (
+            patch("binary_discovery.shutil.which", return_value=None),
+            patch("binary_discovery.os.path.exists", return_value=False),
+        ):
+            assert fc_export._resolve_slicer_binary({"engine": "prusa"}) == "prusa-slicer"
+            assert fc_export._resolve_slicer_binary({"engine": "orca", "binary": "/x/orca"}) == "/x/orca"
 
     @pytest.mark.integration
     def test_main_runs_slicer_stage_after_3mf_export(self, tmp_path):
