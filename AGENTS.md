@@ -372,8 +372,11 @@ export:
 
 3. **Error Recovery**: Not a limitation since
    [#54](https://github.com/ebirn/freecad_tools/issues/54). A malformed/corrupt `.FCStd` file fails with a
-   specific "corrupt or not a readable FCStd file" error from a `try`/`except` scoped to `FreeCAD.open()`, in
-   the export and in `--dry-run`. Regression fixture: `tests/corrupt_truncated.FCStd`.
+   specific "corrupt or not a readable FCStd file" error, in the export and in `--dry-run`.
+   `check_fcstd_readable()` checks read permission and the zip archive (`zipfile.is_zipfile`, `testzip()`)
+   before `FreeCAD.open()`, because FreeCAD loads a truncated file in part without raising; a `try`/`except`
+   scoped to `FreeCAD.open()` covers what FreeCAD itself rejects. Regression fixture:
+   `tests/corrupt_truncated.FCStd`.
 
 ### Potential Enhancements
 1. **Multi-Document Support**: Export from multiple FCStd files in one config

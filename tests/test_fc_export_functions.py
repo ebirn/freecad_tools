@@ -37,6 +37,12 @@ sys.path.insert(0, str(_tools_dir))
 import fc_export  # noqa: E402
 
 
+def _write_stub_fcstd(path):
+    """Write a minimal intact zip, so the stdlib FCStd check passes when FreeCAD.open is mocked."""
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Document.xml", "<Document/>")
+
+
 class TestParseArgs:
     """Tests for CLI argument parsing."""
 
@@ -783,7 +789,7 @@ class TestGuiTaskExecution:
 
     def test_main_gui_only_uses_batched_path_once_for_combined_tasks(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
 
         doc = MagicMock()
         doc.Name = "Doc"
@@ -828,7 +834,7 @@ class TestGuiTaskExecution:
     @pytest.mark.integration
     def test_main_gui_session_run_batches_multiple_jobs_once(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
 
         doc_one = MagicMock()
         doc_one.Name = "Doc1"
@@ -1207,7 +1213,7 @@ class TestSlicerConfigAndCommands:
     @pytest.mark.integration
     def test_main_runs_slicer_stage_after_3mf_export(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
         output_path = tmp_path / "out.3mf"
         output_path.write_text("3mf", encoding="utf-8")
 
@@ -1858,7 +1864,7 @@ class TestDryRunChecksNames:
 
     def _source(self, tmp_path, name):
         path = tmp_path / name
-        path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(path)
         return str(path)
 
     def test_reports_wrong_names_of_all_items(self, tmp_path):
@@ -1989,37 +1995,80 @@ class TestDryRunChecksNames:
 class TestCorruptFcstd:
     """A corrupt or unreadable FCStd file gives a specific error and a clean exit (#54)."""
 
-    def _main(self, tmp_path, dry_run):
-        source = tmp_path / "broken.FCStd"
-        source.write_bytes(b"PK\x03\x04truncated")
-        exports = [{"name": "one", "source": str(source), "bodies": ["Body"]}]
+    EXAMPLE = Path(__file__).parent.parent / "examples" / "example.FCStd"
+
+    def _main(self, source, dry_run, open_side_effect=None):
+        exports = [{"name": "one", "source": str(source), "bodies": ["Body", "Body001"]}]
         with (
             patch.object(fc_export, "dry_run_mode", dry_run),
             patch.object(fc_export, "list_exports_mode", False),
             patch.object(fc_export, "name_filter", None),
             patch("fc_export.load_config", return_value=exports),
-            patch("fc_export.FreeCAD.open", side_effect=OSError(f"Error reading compression file: {source}")),
+            patch("fc_export.FreeCAD.open", side_effect=open_side_effect) as mock_open,
             patch("fc_export.logger.error") as mock_error,
             patch("fc_export.logger.exception") as mock_exception,
             patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
         ):
             with pytest.raises(SystemExit):
                 fc_export.main()
-        return source, mock_exit, _error_text(mock_error), mock_exception
+        return mock_exit, _error_text(mock_error), mock_exception, mock_open
 
-    def test_export_reports_corrupt_file(self, tmp_path):
-        source, mock_exit, text, mock_exception = self._main(tmp_path, dry_run=False)
+    def _cut_example(self, tmp_path, size):
+        source = tmp_path / f"cut{size}.FCStd"
+        source.write_bytes(self.EXAMPLE.read_bytes()[:size])
+        return source
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_freecad_open_error_reports_corrupt_file(self, tmp_path, dry_run):
+        """A valid zip that FreeCAD rejects still gets the specific message (try/except around FreeCAD.open)."""
+        source = tmp_path / "broken.FCStd"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("Document.xml", "<not a FreeCAD document")
+        error = OSError(f"Invalid project file: {source}")
+
+        mock_exit, text, mock_exception, _ = self._main(source, dry_run, open_side_effect=error)
 
         mock_exit.assert_called_once_with(1)
         assert "corrupt" in text and str(source) in text
         mock_exception.assert_not_called()  # not the generic catch-all path
+        assert "Config validation failed:" not in text  # not the generic dry-run catch-all
 
-    def test_dry_run_reports_corrupt_file(self, tmp_path):
-        source, mock_exit, text, _ = self._main(tmp_path, dry_run=True)
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("size", [0, 300, 8300, 12000])
+    def test_truncated_file_is_reported_before_freecad_opens_it(self, tmp_path, dry_run, size):
+        """FreeCAD loads an 8300-byte cut of example.FCStd in part; the zip check must catch it first."""
+        source = self._cut_example(tmp_path, size)
+
+        mock_exit, text, mock_exception, mock_open = self._main(source, dry_run)
 
         mock_exit.assert_called_once_with(1)
         assert "corrupt" in text and str(source) in text
-        assert "Config validation failed:" not in text  # not the generic dry-run catch-all
+        mock_open.assert_not_called()
+        mock_exception.assert_not_called()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_unreadable_file_reports_permission_denied(self, tmp_path, dry_run):
+        source = tmp_path / "locked.FCStd"
+        source.write_bytes(self.EXAMPLE.read_bytes())
+        source.chmod(0)
+        try:
+            mock_exit, text, _, mock_open = self._main(source, dry_run)
+        finally:
+            source.chmod(0o644)
+
+        mock_exit.assert_called_once_with(1)
+        assert "permission denied" in text and str(source) in text
+        assert "corrupt" not in text
+        mock_open.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "path",
+        sorted(p for p in (Path(__file__).parent.parent / "examples").glob("*.FCStd"))
+        + sorted(p for p in Path(__file__).parent.glob("**/*.FCStd") if p.name != "corrupt_truncated.FCStd"),
+        ids=lambda p: p.name,
+    )
+    def test_valid_files_pass_the_check(self, path):
+        assert fc_export.check_fcstd_readable(str(path)) is None
 
 
 if __name__ == "__main__":

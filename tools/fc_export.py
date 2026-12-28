@@ -1974,10 +1974,35 @@ def corrupt_fcstd_message(source, error):
     return f"cannot open '{source}': the file is corrupt or not a readable FCStd file ({error})"
 
 
+def check_fcstd_readable(source):
+    """Return an error text if source cannot be read or is not an intact zip archive, else None.
+
+    FreeCAD raises only when Document.xml itself is unreadable; a truncated file can load in part,
+    with null shapes. So check the archive with the standard library before FreeCAD opens it.
+    """
+    if not os.access(source, os.R_OK):
+        return f"cannot read '{source}' (permission denied)"
+    try:
+        if not zipfile.is_zipfile(source):
+            return corrupt_fcstd_message(source, "not a complete zip archive")
+        with zipfile.ZipFile(source) as archive:
+            bad_member = archive.testzip()
+    except PermissionError:
+        return f"cannot read '{source}' (permission denied)"
+    except (zipfile.BadZipFile, OSError, EOFError) as e:
+        return corrupt_fcstd_message(source, e)
+    if bad_member:
+        return corrupt_fcstd_message(source, f"damaged member '{bad_member}'")
+    return None
+
+
 def check_item_names(item):
     """Open the item's source document and return a problem string for each configured name that is missing."""
     export_name = item.get("name", "export")
     source = item["source"]
+    unreadable = check_fcstd_readable(source)
+    if unreadable:
+        return [f"Export item '{export_name}': {unreadable}"]
     try:
         doc = FreeCAD.open(source)
     except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
@@ -3172,6 +3197,10 @@ def main():
 
         log_action(f"Opening document: {source}")
         open_start = time.time()
+        unreadable = check_fcstd_readable(source)
+        if unreadable:
+            log_failure(f"Export item '{export_name}': {unreadable}")
+            sys.exit(1)
         try:
             doc = FreeCAD.open(source)
         except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
