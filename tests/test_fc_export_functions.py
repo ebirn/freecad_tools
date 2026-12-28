@@ -1288,6 +1288,110 @@ class TestColIndexToLetter:
         assert fc_export._col_index_to_letter(703) == "AAA"
 
 
+class _StubSheet:
+    """Spreadsheet stub: contents as FreeCAD stores them, values as FreeCAD computes them."""
+
+    TypeId = "Spreadsheet::Sheet"
+    Name = "BOM"
+    Label = "BOM"
+
+    def __init__(self, contents, values=None):
+        self._contents = contents
+        self._values = values or {}
+
+    def getNonEmptyCells(self):  # noqa: N802 (FreeCAD API name)
+        return list(self._contents)
+
+    def getContents(self, addr):  # noqa: N802 (FreeCAD API name)
+        return self._contents[addr]
+
+    def get(self, addr):
+        return self._values[addr]
+
+
+def _stub_doc(contents, values=None):
+    doc = MagicMock()
+    doc.Objects = [_StubSheet(contents, values)]
+    return doc
+
+
+# The example sheet from the README, as FreeCAD stores it (text cells carry a leading ').
+_EXAMPLE_SHEET = {
+    "A1": "'Part",
+    "B1": "'Quantity",
+    "C1": "'Length (mm)",
+    "D1": "'Material",
+    "A2": "'Boom front piece",
+    "B2": "1",
+    "C2": "199",
+    "D2": "'PVC square tube 15.5 x 15.5 x 1.5 mm",
+    "A3": "'Coax, m",
+    "B3": "1.5",
+    "D3": "'RG-316",
+    "A4": "'ClipCross",
+    "B4": "4",
+    "D4": "'PETG, printed",
+}
+
+
+class TestExtractBomFromSpreadsheet:
+    """Tests for extract_bom_from_spreadsheet() with a stub sheet."""
+
+    def test_example_sheet_gives_three_rows_without_marker(self, tmp_path):
+        from bom_utils import write_bom_csv
+
+        fields = ["Length (mm)", "Material"]
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(_EXAMPLE_SHEET), custom_fields=fields)
+        out = tmp_path / "bom.csv"
+        write_bom_csv(bom, str(out), fields=["label", "quantity"] + fields)
+
+        assert out.read_text(encoding="utf-8").splitlines() == [
+            "label,quantity,Length (mm),Material",
+            "Boom front piece,1,199,PVC square tube 15.5 x 15.5 x 1.5 mm",
+            '"Coax, m",1.5,,RG-316',
+            'ClipCross,4,,"PETG, printed"',
+        ]
+
+    def test_text_marker_removed_once(self):
+        sheet = {"A2": "''quoted", "B2": "1", "C2": "'it's"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=["Note"])
+        assert bom == [{"label": "'quoted", "quantity": 1, "Note": "it's"}]
+
+    def test_quantity_whole_decimal_and_text(self):
+        sheet = {"A2": "'a", "B2": "2", "A3": "'b", "B3": "1.5", "A4": "'c", "B4": "'3", "A5": "'d", "B5": "'0.25"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        quantities = [item["quantity"] for item in bom]
+        assert quantities == [2, 1.5, 3, 0.25]
+        assert isinstance(quantities[0], int)
+        assert isinstance(quantities[2], int)
+
+    def test_non_numeric_quantity_kept_and_later_rows_present(self, caplog):
+        sheet = {"A2": "'Tape", "B2": "'as needed", "A3": "'Screw", "B3": "8"}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        assert bom == [{"label": "Tape", "quantity": "as needed"}, {"label": "Screw", "quantity": 8}]
+        assert any("BOM" in r.getMessage() and "B2" in r.getMessage() for r in caplog.records)
+
+    def test_field_names_keep_config_spelling(self):
+        sheet = {"A2": "'a", "B2": "1", "C2": "'PETG"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=["Material"])
+        assert bom[0]["Material"] == "PETG"
+
+    def test_formula_cell_gives_computed_value(self):
+        sheet = {"A2": "=A1", "B2": "=B1 * 4", "C2": "=10 mm"}
+        values = {"A2": "Clip", "B2": 4, "C2": "10.0 mm"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet, values), custom_fields=["Len"])
+        assert bom == [{"label": "Clip", "quantity": 4, "Len": "10.0 mm"}]
+
+    def test_more_than_eight_fields(self):
+        fields = [f"f{i}" for i in range(10)]
+        sheet = {"A2": "'a", "B2": "1"}
+        for i in range(10):
+            sheet[fc_export._col_index_to_letter(i + 3) + "2"] = f"'v{i}"
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=fields)
+        assert [bom[0][f] for f in fields] == [f"v{i}" for i in range(10)]
+
+
 class TestFindExportableBodies:
     """Tests for finding bodies with ExportTo3MF property."""
 

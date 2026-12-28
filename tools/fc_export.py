@@ -2842,10 +2842,14 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                     if row_num not in rows:
                         rows[row_num] = {}
                     try:
-                        cell_value = sheet_obj.getContents(cell_addr)
-                        rows[row_num][col_letter] = cell_value
-                    except Exception:
-                        pass
+                        content = sheet_obj.getContents(cell_addr)
+                        # Formulas give their computed value; text cells lose FreeCAD's one leading ' marker
+                        if content.startswith("="):
+                            rows[row_num][col_letter] = str(sheet_obj.get(cell_addr))
+                        else:
+                            rows[row_num][col_letter] = content.removeprefix("'")
+                    except Exception as e:
+                        logger.warning(f"Spreadsheet '{spreadsheet_name}' cell {cell_addr}: cannot read value: {e}")
 
                 # Skip header row (row 1), build BOM from data rows
                 for row_num in sorted(rows.keys()):
@@ -2855,16 +2859,24 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                     row = rows[row_num]
                     # Assume: A=Label, B=Quantity, C+=custom fields
                     if "A" in row:
-                        bom_item = {
-                            "label": str(row.get("A", "")),
-                            "quantity": int(row.get("B", "1")),
-                        }
+                        quantity = row.get("B", "1")
+                        try:
+                            quantity = int(quantity)
+                        except ValueError:
+                            try:
+                                quantity = float(quantity)
+                            except ValueError:
+                                logger.warning(
+                                    f"Spreadsheet '{spreadsheet_name}' cell B{row_num}: "
+                                    f"quantity '{quantity}' is not a number, kept as text"
+                                )
+                        bom_item = {"label": row["A"], "quantity": quantity}
 
-                        # Map remaining columns to custom fields
-                        col_letters = ["C", "D", "E", "F", "G", "H", "I", "J"]
+                        # Columns C, D, ... take the custom field names in order
                         for i, field_name in enumerate(custom_fields):
-                            if i < len(col_letters) and col_letters[i] in row:
-                                bom_item[field_name.lower()] = str(row[col_letters[i]])
+                            col_letter = _col_index_to_letter(i + 3)
+                            if col_letter in row:
+                                bom_item[field_name] = row[col_letter]
 
                         bom.append(bom_item)
 
