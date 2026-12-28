@@ -462,7 +462,7 @@ If `body_source` is not specified, it is inferred from the `bodies` list:
 | Axis/angle rotation `rotation: {axis: [x, y, z], angle: deg}` | Supported | v0.3.0 |
 | `bom:` as a single mapping | Supported | v0.2.0 |
 | `bom:` as a list of mappings | Supported | v0.3.0 |
-| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints "No parameters configured" | v0.6.0 |
+| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list | v0.6.0 |
 
 ---
 

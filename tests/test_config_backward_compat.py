@@ -26,7 +26,15 @@ import fc_export  # noqa: E402
 from tests.test_generate_variant_configs import FakeDocument, import_generate_variant_configs  # noqa: E402
 
 FIXTURES = _test_dir / "fixtures" / "legacy_configs"
-FREECADCMD = os.environ.get("FREECAD_CMD", "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd")
+# Same lookup as fc_export.py: --dry-run re-executes fc_export.py in freecadcmd and exits 1 without it.
+_FREECADCMD_PATHS = [
+    "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
+    "/opt/freecad/usr/bin/freecadcmd",
+    "/opt/freecad/bin/freecadcmd",
+    "/usr/bin/freecadcmd",
+    "/usr/local/bin/freecadcmd",
+]
+HAS_FREECADCMD = any(os.path.exists(p) for p in _FREECADCMD_PATHS) or bool(shutil.which("freecadcmd"))
 
 
 def _raise_exit(code=0):
@@ -96,12 +104,19 @@ class TestLegacyConfigLocations:
         assert Path(exports[0]["output"]).resolve() == (root / "prints" / f"{name}.3mf").resolve()
         assert not any("body_source" in w for w in _warnings(caplog))
 
-    def test_config_yml_wins_over_legacy_names(self, project):
+    @pytest.mark.parametrize(
+        ("with_config_yml", "winner"),
+        [(True, ".freecad_tools/config.yml"), (False, ".freecad_tools/export.yml")],
+    )
+    def test_discovery_order(self, project, with_config_yml, winner):
         root = project("freecad_tools_export_yml")
         shutil.copy(FIXTURES / "root_export_config" / "export_config.yml", root / "export_config.yml")
-        (root / ".freecad_tools" / "config.yml").write_text("export: []\n")
+        if with_config_yml:
+            (root / ".freecad_tools" / "config.yml").write_text("export: []\n")
+        expected = (root / winner).resolve()
 
-        assert export_cli.discover_config_file(root) == (root / ".freecad_tools" / "config.yml").resolve()
+        assert export_cli.discover_config_file(root) == expected
+        assert Path(fc_export.discover_config_file(str(root))).resolve() == expected
 
 
 class TestBodySourceInference:
@@ -172,10 +187,12 @@ class TestRemovedFormats:
         module.generate_variant_combinations(section)
 
         assert doc.sheet is None
-        assert "No parameters configured. Add a 'parameters' list" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "param1_name/param1_values format was removed in v0.6.0" in out
+        assert "'parameters' list" in out
 
 
-@pytest.mark.skipif(not os.path.exists(FREECADCMD), reason="freecadcmd not available")
+@pytest.mark.skipif(not HAS_FREECADCMD, reason="--dry-run re-executes fc_export.py in freecadcmd")
 class TestDryRunCli:
     @pytest.mark.parametrize(
         ("fixture", "expected_warning"),
