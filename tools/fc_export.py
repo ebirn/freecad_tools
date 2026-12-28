@@ -865,7 +865,8 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
         techdraw_pdf_pending = None
 
     bom_config = item.get("bom")
-    if bom_config and task_plan["run_techdraw"]:
+    # BOM extraction needs no GUI: write it for every item with bom, except in screenshots-only mode
+    if bom_config and not screenshots_only:
         bom_configs = [bom_config] if isinstance(bom_config, dict) else bom_config
 
         for i, single_bom_config in enumerate(bom_configs):
@@ -1082,7 +1083,8 @@ def build_shared_gui_job(item, export_name, source, project_root, resolved_bodie
         "techdraw": {
             "enabled": techdraw_enabled,
             "pages": resolve_techdraw_pages(item),
-            "temp_dir": os.path.join(project_root, "test_output", "_gui_pages", export_name),
+            # Removed in main() after the merge, so no page PDFs stay behind
+            "temp_dir": tempfile.mkdtemp(prefix=f"gui_pages_{export_name}_") if techdraw_enabled else None,
             "output_dir": techdraw_cfg.get("output_dir", "docs"),
         },
         "screenshots": {
@@ -1908,6 +1910,11 @@ def load_config():
                     logger.debug(f"Resolved {field} '{item[field]}' to: {resolved}")
                 item[field] = resolved
 
+        # Fill default output paths here so output_root applies to them like to explicit paths
+        export_name = item.get("name", "export")
+        if not item.get("output"):
+            item["output"] = f"prints/{export_name}.3mf"
+
         for field in ["output", "stl_output_dir"]:
             if field in item and item[field]:
                 resolved = resolve_relative_path(item[field], output_root_base)
@@ -1918,24 +1925,42 @@ def load_config():
         # Resolve nested paths in techdraw section
         if "techdraw" in item and isinstance(item["techdraw"], dict):
             td = item["techdraw"]
+            if td and not td.get("output_dir"):
+                td["output_dir"] = "docs"
             if "output_dir" in td and td["output_dir"]:
                 resolved = resolve_relative_path(td["output_dir"], output_root_base)
                 if resolved != td["output_dir"]:
                     logger.debug(f"Resolved techdraw.output_dir '{td['output_dir']}' to: {resolved}")
                 td["output_dir"] = resolved
 
-        # Resolve nested paths in bom section
-        if "bom" in item and isinstance(item["bom"], dict):
-            bom = item["bom"]
-            if "output" in bom and bom["output"]:
-                resolved = resolve_relative_path(bom["output"], output_root_base)
-                if resolved != bom["output"]:
-                    logger.debug(f"Resolved bom.output '{bom['output']}' to: {resolved}")
-                bom["output"] = resolved
+        # Resolve nested paths in bom section (one mapping or a list of mappings)
+        bom_cfg = item.get("bom")
+        if isinstance(bom_cfg, dict):
+            bom_list = [bom_cfg] if bom_cfg else []
+        elif isinstance(bom_cfg, list) and all(isinstance(b, dict) for b in bom_cfg):
+            bom_list = bom_cfg
+        elif not bom_cfg:
+            bom_list = []
+        else:
+            logger.error(f"Export item '{export_name}': 'bom' must be a mapping or a list of mappings, got {bom_cfg!r}")
+            sys.exit(1)
+        for bom in bom_list:
+            if not bom.get("output"):
+                bom["output"] = f"docs/{export_name}_bom.csv"
+            resolved = resolve_relative_path(bom["output"], output_root_base)
+            if resolved != bom["output"]:
+                logger.debug(f"Resolved bom.output '{bom['output']}' to: {resolved}")
+            bom["output"] = resolved
 
         # Resolve nested paths in screenshots section
+        if item.get("screenshots") is True:
+            item["screenshots"] = {"enabled": True}
+            # The short form needs no screenshot_source; keep the runtime default so validation passes
+            item.setdefault("screenshot_source", SCREENSHOT_SOURCE_EXPORT)
         screenshot_cfg = item.get("screenshots")
         if screenshot_cfg and isinstance(screenshot_cfg, dict):
+            if not screenshot_cfg.get("output_dir"):
+                screenshot_cfg["output_dir"] = "prints/images"
             if "output_dir" in screenshot_cfg and screenshot_cfg["output_dir"]:
                 resolved = resolve_relative_path(screenshot_cfg["output_dir"], output_root_base)
                 if resolved != screenshot_cfg["output_dir"]:
@@ -2826,11 +2851,9 @@ def run_screenshot_generation(export_item, project_root):
         ]
 
         env = os.environ.copy()
-        # Keep YAML env vars for compatibility/fallback diagnostics.
-        if os.environ.get("FREECAD_TOOLS_CONFIG"):
-            env["FREECAD_TOOLS_CONFIG"] = os.environ["FREECAD_TOOLS_CONFIG"]
-        elif CONFIG_FILE:
-            env["FREECAD_TOOLS_CONFIG"] = str(CONFIG_FILE)
+        # body_screenshot prefers a YAML config over the JSON one and would re-resolve output_dir
+        # without output_root; drop it so the JSON with the paths from load_config() is used.
+        env.pop("FREECAD_TOOLS_CONFIG", None)
         if project_root:
             env["FREECAD_TOOLS_PROJECT_ROOT"] = str(project_root)
         if export_item.get("name"):
@@ -3523,6 +3546,8 @@ def main():
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
                 else:
                     log_warning_msg(f"TechDraw PDF merge failed for {name}")
+            if job["techdraw"].get("temp_dir"):
+                shutil.rmtree(job["techdraw"]["temp_dir"], ignore_errors=True)
 
     run_stats["total_seconds"] = time.time() - run_start
     log_section("Run Statistics")

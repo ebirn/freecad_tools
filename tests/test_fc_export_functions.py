@@ -556,7 +556,10 @@ class TestModeHelpers:
         assert job["source"] == "src.FCStd"
         assert job["techdraw"]["enabled"] is True
         assert job["techdraw"]["pages"] == ["Page"]
-        assert job["techdraw"]["temp_dir"].endswith("test_output/_gui_pages/Demo")
+        # Page PDFs go to a temporary folder outside the project, removed after the merge
+        temp_dir = job["techdraw"]["temp_dir"]
+        assert os.path.isdir(temp_dir) and not temp_dir.startswith("/tmp/project")
+        os.rmdir(temp_dir)
         assert job["screenshots"]["enabled"] is True
         assert job["screenshots"]["output_dir"] == "/tmp/project/images"
         assert job["screenshots"]["views"] == ["front"]
@@ -605,6 +608,44 @@ class TestGuiTaskExecution:
         assert result["screenshot"]["success"] is True
         mock_screenshots.assert_called_once()
         mock_techdraw.assert_not_called()
+
+    def test_run_gui_tasks_for_item_writes_bom_without_techdraw(self, tmp_path):
+        """A bom item without techdraw/screenshots writes its CSV and starts no GUI."""
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "docs" / "b.csv")}}
+        with (
+            patch("fc_export.extract_bom_from_assembly", return_value=[{"label": "A", "quantity": 1}]),
+            patch("fc_export._find_freecad_gui_binary") as mock_gui,
+            patch("fc_export.export_techdraw_to_pdf") as mock_pdf,
+        ):
+            result = fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+
+        assert (tmp_path / "docs" / "b.csv").read_text(encoding="utf-8").splitlines() == ["label,quantity", "A,1"]
+        assert result["last_bom_csv"] == str(tmp_path / "docs" / "b.csv")
+        mock_gui.assert_not_called()
+        mock_pdf.assert_not_called()
+
+    @pytest.mark.parametrize("extra", [{"techdraw": {}, "bom": {}}, {"bom": []}])
+    def test_run_gui_tasks_for_item_empty_techdraw_and_bom_do_nothing(self, tmp_path, extra):
+        item = {"name": "demo", "source": "x.FCStd", **extra}
+        with (
+            patch("fc_export._find_freecad_gui_binary") as mock_gui,
+            patch("fc_export.export_techdraw_to_pdf") as mock_pdf,
+            patch("fc_export.extract_bom_from_assembly") as mock_bom,
+        ):
+            result = fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert result == {"screenshot": None, "techdraw": None, "last_bom_csv": None}
+        mock_gui.assert_not_called()
+        mock_pdf.assert_not_called()
+        mock_bom.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_run_gui_tasks_for_item_screenshots_only_writes_no_bom(self, tmp_path):
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "b.csv")}}
+        with patch("fc_export.extract_bom_from_assembly", return_value=[{"label": "A", "quantity": 1}]):
+            fc_export.run_gui_tasks_for_item(
+                MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [], screenshots_only=True
+            )
+        assert not (tmp_path / "b.csv").exists()
 
     def test_run_gui_tasks_for_item_uses_batched_path_when_both_enabled(self, tmp_path):
         doc = MagicMock()
@@ -936,6 +977,38 @@ class TestGuiTaskExecution:
         assert success is True
         assert result["success"] is True
         assert len(result["images"]) == 1
+
+    def test_run_screenshot_generation_uses_resolved_output_dir_not_yaml(self, tmp_path):
+        """The GUI subprocess gets no YAML path, so body_screenshot uses the JSON with the resolved output_dir."""
+        source_path = tmp_path / "example.FCStd"
+        source_path.write_text("stub", encoding="utf-8")
+        resolved_dir = str(tmp_path / "generated" / "prints" / "images")
+        export_item = {
+            "name": "demo",
+            "source": str(source_path),
+            "screenshots": {"enabled": True, "output_dir": resolved_dir},
+        }
+        seen = {}
+
+        def fake_run(cmd, env, capture_output, text, timeout, cwd):
+            seen["env"] = env
+            config_path = cmd[2].split("sys.argv=['body_screenshot.py',")[1].split("]")[0].strip("'")
+            with open(config_path, encoding="utf-8") as f:
+                seen["config"] = json.load(f)
+            with open(env["FREECAD_TOOLS_SCREENSHOT_RESULT"], "w", encoding="utf-8") as f:
+                json.dump({"success": True, "images": [], "error": None}, f)
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with (
+            patch.dict("os.environ", {"FREECAD_TOOLS_CONFIG": str(tmp_path / "config.yml")}),
+            patch.object(fc_export, "CONFIG_FILE", str(tmp_path / "config.yml")),
+            patch("fc_export._find_freecad_gui_binary", return_value="/opt/freecad/usr/bin/freecad"),
+            patch("fc_export.subprocess.run", side_effect=fake_run),
+        ):
+            fc_export.run_screenshot_generation(export_item, str(tmp_path))
+
+        assert "FREECAD_TOOLS_CONFIG" not in seen["env"]
+        assert seen["config"]["output_dir"] == resolved_dir
 
 
 class TestScreenshotValidation:
@@ -1755,6 +1828,81 @@ class TestLoadConfig:
         assert slicer["output_dir"] == str(tmp_path / "gcode")
         assert slicer["config_bundle"] == str(tmp_path / "configs" / "prusa.ini")
         assert slicer["binary"] == str(tmp_path / "bin" / "prusa-slicer")
+
+    def _load(self, tmp_path, items, output_root=None):
+        config_file = tmp_path / "export.yml"
+        config_file.write_text(yaml.dump({"export": items}))
+        fc_export.CONFIG_FILE = str(config_file)
+        fc_export.PROJECT_ROOT = str(tmp_path)
+        with patch.object(fc_export, "output_root_override", output_root):
+            return fc_export.load_config()
+
+    def test_load_config_output_root_applies_to_bom_list(self, tmp_path):
+        """Every entry of a bom list resolves below output_root, explicit or default."""
+        items = [{"name": "Demo", "source": "t.FCStd", "bom": [{"output": "docs/a.csv"}, {"source": "parts"}]}]
+        result = self._load(tmp_path, items, output_root="generated")
+        assert [b["output"] for b in result[0]["bom"]] == [
+            str(tmp_path / "generated" / "docs" / "a.csv"),
+            str(tmp_path / "generated" / "docs" / "Demo_bom.csv"),
+        ]
+
+    def test_load_config_output_root_applies_to_default_paths(self, tmp_path):
+        """Default output paths resolve below output_root."""
+        items = [
+            {
+                "name": "Demo",
+                "source": "t.FCStd",
+                "techdraw": {"pages": []},
+                "bom": {"source": "auto"},
+                "screenshots": True,
+            },
+            {"name": "Shots", "source": "t.FCStd", "screenshots": {"views": ["top"]}},
+        ]
+        result = self._load(tmp_path, items, output_root="generated")
+        gen = tmp_path / "generated"
+        assert result[0]["output"] == str(gen / "prints" / "Demo.3mf")
+        assert result[0]["techdraw"]["output_dir"] == str(gen / "docs")
+        assert result[0]["bom"]["output"] == str(gen / "docs" / "Demo_bom.csv")
+        assert result[0]["screenshots"] == {"enabled": True, "output_dir": str(gen / "prints" / "images")}
+        assert result[1]["screenshots"]["output_dir"] == str(gen / "prints" / "images")
+
+    def test_load_config_default_paths_without_output_root(self, tmp_path):
+        """Without an output root, defaults stay below the project root as before."""
+        items = [{"name": "Demo", "source": "t.FCStd", "techdraw": {"pages": []}, "bom": {"source": "auto"}}]
+        result = self._load(tmp_path, items)
+        assert result[0]["output"] == str(tmp_path / "prints" / "Demo.3mf")
+        assert result[0]["techdraw"]["output_dir"] == str(tmp_path / "docs")
+        assert result[0]["bom"]["output"] == str(tmp_path / "docs" / "Demo_bom.csv")
+
+    @pytest.mark.parametrize("bom", [True, "docs/a.csv", 3, ["docs/a.csv"], [{"output": "a.csv"}, "b.csv"]])
+    def test_load_config_rejects_bom_of_wrong_shape(self, tmp_path, bom, caplog):
+        """bom must be a mapping or a list of mappings; anything else stops before any export."""
+        items = [{"name": "Demo", "source": "t.FCStd", "bom": bom}]
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("fc_export.sys.exit", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            self._load(tmp_path, items)
+        assert any("Demo" in r.getMessage() and "bom" in r.getMessage() for r in caplog.records)
+
+    def test_load_config_screenshots_true_short_form_still_valid(self, tmp_path):
+        """screenshots: true needs no screenshot_source, as before the default output_dir was filled in."""
+        items = [{"name": "Shots", "source": "t.FCStd", "screenshots": True}]
+        with patch("fc_export.sys.exit", side_effect=SystemExit):
+            result = self._load(tmp_path, items, output_root="generated")
+        assert result[0]["screenshots"]["output_dir"] == str(tmp_path / "generated" / "prints" / "images")
+
+    def test_load_config_keeps_empty_techdraw_and_bom_off(self, tmp_path):
+        items = [
+            {"name": "A", "source": "t.FCStd", "techdraw": {}, "bom": {}},
+            {"name": "B", "source": "t.FCStd", "bom": []},
+        ]
+        result = self._load(tmp_path, items, output_root="generated")
+        assert result[0]["techdraw"] == {}
+        assert result[0]["bom"] == {}
+        assert result[1]["bom"] == []
+        assert not fc_export.has_gui_tasks(result[0])
 
 
 class TestPythonPassEnvForwarding:

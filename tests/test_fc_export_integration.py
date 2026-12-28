@@ -8,6 +8,7 @@ Tests requiring FreeCAD are skipped when FreeCAD is not available
 using pytest.mark.skipif.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -665,6 +666,98 @@ class TestSlicerIntegration:
         if not ok:
             pytest.skip("OrcaSlicer executed but slicing failed with local profile/settings constraints")
         assert (output_dir / output_name).exists()
+
+
+class TestOutputRootEndToEnd:
+    """Run tools/export.py and compare the files it writes (#60)."""
+
+    @staticmethod
+    def _run_export(project, config, *args):
+        repo_root = Path(__file__).parent.parent
+        venv_python = repo_root / ".venv" / "bin" / "python"
+        if not venv_python.exists():
+            pytest.skip(f"Project venv with lib3mf not found at {venv_python}")
+        project.mkdir()
+        (project / "config.yml").write_text(config, encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        result = subprocess.run(
+            [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        # fc_export.log is the run log in the working directory, not an export output
+        return sorted(
+            str(p.relative_to(project))
+            for p in project.rglob("*")
+            if p.is_file() and p.name not in ("config.yml", "fc_export.log")
+        )
+
+    @skip_if_no_freecad
+    def test_output_root_holds_every_output_in_both_session_modes(self, tmp_path, example_fcstd_file):
+        src = str(example_fcstd_file)
+        config = (
+            "export:\n"
+            # The README example "Generate Bill of Materials": bom without techdraw
+            f"  - {{name: Antenna, source: {src}, bodies: [Body], output: prints/Antenna.3mf,\n"
+            "     bom: {source: auto, output: docs/Antenna_BOM.csv, fields: [material]}}\n"
+            f"  - {{name: Multi, source: {src}, bodies: [Body001],\n"
+            "     bom: [{source: parts, output: docs/parts.csv}, {source: parts}]}\n"
+            f"  - {{name: NoPaths, source: {src}, bodies: [Body]}}\n"
+        )
+        expected = [
+            "docs/Antenna_BOM.csv",
+            "docs/Multi_bom.csv",
+            "docs/parts.csv",
+            "prints/Antenna.3mf",
+            "prints/Multi.3mf",
+            "prints/NoPaths.3mf",
+        ]
+        plain = self._run_export(tmp_path / "plain", config)
+        assert plain == expected
+
+        for mode in ("item", "run"):
+            files = self._run_export(tmp_path / mode, config, "--output-root", "generated", "--gui-session", mode)
+            assert files == [f"generated/{f}" for f in expected], mode
+
+    @skip_if_no_freecad
+    def test_output_root_holds_screenshots_and_techdraw(self, tmp_path, example_fcstd_file):
+        """GUI outputs land below the output root; run mode leaves no TechDraw page PDFs behind."""
+        import glob
+        import tempfile
+
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        shots = (
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
+        )
+        drawing = (
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        pages_pattern = os.path.join(tempfile.gettempdir(), "gui_pages_Drawing_*")
+        pages_before = set(glob.glob(pages_pattern))
+
+        item_files = self._run_export(tmp_path / "item", "export:\n" + shots + drawing, "--output-root", "generated")
+        assert item_files == [
+            "generated/docs/Drawing.pdf",
+            "generated/docs/images/Sphere_isometric.png",
+            "generated/prints/Drawing.3mf",
+            "generated/prints/Shots.3mf",
+        ]
+
+        # Run mode without the screenshot item: in run mode a screenshot job fails with "Cannot access GUI
+        # view" and can end the shared GUI session before the TechDraw job (also on main)
+        run_files = self._run_export(
+            tmp_path / "run", "export:\n" + drawing, "--output-root", "generated", "--gui-session", "run"
+        )
+        assert run_files == ["generated/docs/Drawing.pdf", "generated/prints/Drawing.3mf"]
+        assert set(glob.glob(pages_pattern)) == pages_before
 
 
 class TestMissingBodyIntegration:

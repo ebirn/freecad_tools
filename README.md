@@ -473,6 +473,17 @@ With this config, files resolve under `generated/`:
 - `generated/docs/images/...`
 - `generated/docs/bom.csv`
 
+The output root applies to every relative output path: explicit paths, each entry of a `bom` list, and the
+defaults for paths you leave out. Slicer G-code without `slicer.output_dir` goes next to the 3MF file. The
+defaults, relative to the output root:
+
+| Output | Default |
+| --- | --- |
+| 3MF (`output`) | `prints/<name>.3mf` |
+| TechDraw PDF (`techdraw.output_dir`) | `docs/<name>.pdf` |
+| BOM CSV (`bom.output`) | `docs/<name>_bom.csv` |
+| Screenshots (`screenshots.output_dir`) | `prints/images/` |
+
 ---
 
 ## Body Selection Modes
@@ -904,6 +915,11 @@ export:
         - price
 ```
 
+The CSV is written for every item with `bom:`. It needs no `techdraw:` entry and does not start the FreeCAD
+GUI. With `techdraw:`, the PDF also contains the BOM (the last one of a `bom` list). `--screenshots-only`
+writes no BOM. Without `output`, the CSV goes to `docs/<name>_bom.csv`. `output_root` applies to every BOM
+path (see "Output Root Override").
+
 **BOM Sources** (tried in order):
 
 1. **`assembly`** - FreeCAD 1.0+ native Assembly workbench
@@ -994,7 +1010,7 @@ export:
 ```
 
 Notes:
-- `output_root` applies to relative output fields (`output`, `techdraw.output_dir`, `screenshots.output_dir`, `bom.output`, `slicer.output_dir`).
+- `output_root` applies to relative output fields (`output`, `techdraw.output_dir`, `screenshots.output_dir`, `bom.output`, `slicer.output_dir`), to every entry of a `bom` list, and to the defaults of these fields.
 - Absolute paths are preserved.
 - `source` remains resolved from project/config location.
 
