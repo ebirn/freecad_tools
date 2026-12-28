@@ -121,6 +121,13 @@ class TestPackageBuild:
             names = zf.namelist()
         assert any("tools/__init__.py" in n or "tools/export.py" in n for n in names)
 
+    def test_wheel_contains_config_schema(self, build_dir):
+        """Wheel should ship the config JSON Schema used by --dry-run."""
+        wheel = list(build_dir.glob("*.whl"))[0]
+        with zipfile.ZipFile(wheel) as zf:
+            names = zf.namelist()
+        assert "tools/config.schema.json" in names
+
     def test_wheel_does_not_contain_build_artifacts(self, build_dir):
         """Wheel should not recursively include local build output."""
         wheel = list(build_dir.glob("*.whl"))[0]
