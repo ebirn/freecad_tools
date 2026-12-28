@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- Optional `documents: [{source, bodies}]` on an export item: bodies from other FCStd files go into the same 3MF
+  file, after the bodies of `source`. The export and `--dry-run` fail with the item, document and body if a
+  document is missing or corrupt, a body is missing, or a body Label clashes with one in another document.
+  TechDraw, screenshots and BOM use `source` only (#15).
 - `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
   CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
   before the release changes. A rolling `nightly` run deletes the assets it did not upload.

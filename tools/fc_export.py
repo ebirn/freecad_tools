@@ -1636,6 +1636,28 @@ def validate_plate_config(item):
     return False, f"Export item '{item.get('name', 'unnamed')}': plate.size must be [x, y] in mm (two positive numbers)"
 
 
+def validate_documents_config(item):
+    """Validate the optional documents list: each entry has a source file and a non-empty bodies list."""
+    documents = item.get("documents")
+    if documents is None:
+        return True, None
+    if (
+        isinstance(documents, list)
+        and documents
+        and all(
+            isinstance(d, dict) and isinstance(d.get("source"), str) and isinstance(d.get("bodies"), list)
+            for d in documents
+        )
+        and all(d["source"] and d["bodies"] for d in documents)
+    ):
+        return True, None
+    return (
+        False,
+        f"Export item '{item.get('name', 'unnamed')}': documents must be a non-empty list of "
+        "{source: <file.FCStd>, bodies: [...]} entries, each with at least one body",
+    )
+
+
 def parse_body_specs(bodies_config):
     """
     Parse body specifications from config, handling both simple and complex formats.
@@ -1980,6 +2002,13 @@ def load_config():
             logger.error(plate_error)
             sys.exit(1)
 
+        documents_valid, documents_error = validate_documents_config(item)
+        if not documents_valid:
+            logger.error(documents_error)
+            sys.exit(1)
+        for document in item.get("documents") or []:
+            document["source"] = resolve_relative_path(document["source"], base_dir)
+
     return result
 
 
@@ -2123,6 +2152,66 @@ def check_fcstd_readable(source):
     return None
 
 
+def add_document_bodies(doc, item):
+    """Copy the bodies of the item's documents list into doc, so the plate check and export treat them alike.
+
+    Each body is copied once as a Part::Feature with the same Label and shape. Returns
+    (body_specs, problems, added_names): the specs name the copies, in config order, with their
+    rotation and position. The caller removes the added_names objects from doc after the export.
+    """
+    export_name = item.get("name", "export")
+    specs, problems, added = [], [], []
+    opened = {os.path.abspath(item["source"])}
+    for entry in item.get("documents") or []:
+        source = entry["source"]
+        prefix = f"Export item '{export_name}': document '{source}'"
+        if os.path.abspath(source) in opened:
+            problems.append(f"{prefix} is already a source of this item; list each document once")
+            continue
+        opened.add(os.path.abspath(source))
+        if not os.path.exists(source):
+            problems.append(f"{prefix} does not exist")
+            continue
+        unreadable = check_fcstd_readable(source)
+        if unreadable:
+            problems.append(f"Export item '{export_name}': {unreadable}")
+            continue
+        try:
+            other = FreeCAD.open(source)
+        except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+            problems.append(f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}")
+            continue
+        try:
+            missing = find_unresolved_names(other, body_specs_to_identifiers(entry["bodies"]), need_shape=True)
+            if missing:
+                problems += [f"Export item '{export_name}': body {p} in '{source}'" for p in missing]
+                available = ", ".join(list_available_bodies(other)) or "(none)"
+                problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+                continue
+            copies = {}
+            for spec in entry["bodies"]:
+                obj, obj_name, obj_label = resolve_object_identifier(other, body_specs_to_identifiers([spec])[0])
+                if obj_name not in copies:
+                    copies[obj_name] = None
+                    # FreeCAD renames a duplicate Label, which would change the object name in the 3MF.
+                    if any(getattr(o, "Label", None) == obj_label for o in doc.Objects):
+                        problems.append(
+                            f"Export item '{export_name}': body '{obj_label}' in '{source}' has the same Label as an "
+                            f"object in '{item['source']}' or in an earlier document of this item; rename one of them"
+                        )
+                    else:
+                        copy = doc.addObject("Part::Feature", "MultiDocumentBody")
+                        copy.Label = obj_label
+                        copy.Shape = obj.Shape.copy()
+                        copies[obj_name] = copy.Name
+                        added.append(copy.Name)
+                if copies[obj_name]:
+                    specs.append({**spec, "body": copies[obj_name]} if isinstance(spec, dict) else copies[obj_name])
+        finally:
+            FreeCAD.closeDocument(other.Name)
+    return specs, problems, added
+
+
 def check_item_names(item):
     """Open the item's source document and return a problem string for each configured name that is missing."""
     export_name = item.get("name", "export")
@@ -2155,12 +2244,15 @@ def check_item_names(item):
         if problems:
             available = ", ".join(list_available_bodies(doc)) or "(none)"
             problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+        document_bodies, document_problems, _ = add_document_bodies(doc, item)
+        problems += document_problems
         if item.get("plate"):
             # check_plate skips bodies that do not resolve; those are reported above.
             if item.get("_body_source") == BODY_SOURCE_PROPERTIES:
                 plate_bodies = bodies_from_properties(doc)
             else:
                 plate_bodies = item.get("bodies", [])
+            plate_bodies = list(plate_bodies) + document_bodies
             problems += [
                 f"Export item '{export_name}': {p}" for p in check_plate(doc, plate_bodies, item["plate"]["size"])
             ]
@@ -3357,7 +3449,18 @@ def main():
                 bodies = bodies_from_properties(doc)
                 log_action(f"Exporting {len(bodies)} bodies from properties (name: {export_name})")
 
+            source_bodies = bodies  # GUI tasks and BOM use the source document only
+            document_copies = []
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
+                if item.get("documents"):
+                    document_bodies, document_problems, document_copies = add_document_bodies(doc, item)
+                    for problem in document_problems:
+                        log_failure(problem)
+                    if document_problems:
+                        remove_stale_output(output)
+                        FreeCAD.closeDocument(doc_name)
+                        sys.exit(1)
+                    bodies = list(bodies) + document_bodies
                 export_start = time.time()
                 if bodies and item.get("plate"):
                     # Report missing bodies and plate problems of this item together before the exit.
@@ -3401,6 +3504,8 @@ def main():
             else:
                 log_action("Skipping 3MF export in GUI-only mode")
                 success = True
+            for copy_name in document_copies:
+                doc.removeObject(copy_name)
 
             logger.debug(f"Export success: {success}")
             if not success:
@@ -3433,7 +3538,7 @@ def main():
                         export_name,
                         source,
                         PROJECT_ROOT or os.getcwd(),
-                        bodies,
+                        source_bodies,
                         screenshots_only=screenshots_only_mode,
                     )
                 )
@@ -3444,7 +3549,7 @@ def main():
                     export_name,
                     source,
                     PROJECT_ROOT or os.getcwd(),
-                    bodies,
+                    source_bodies,
                     screenshots_only=screenshots_only_mode,
                 )
             timing_data["gui_seconds"] = time.time() - gui_start

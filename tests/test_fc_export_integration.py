@@ -1101,5 +1101,64 @@ class TestPlateReviewFixesIntegration:
         assert not (tmp_path / "plate.3mf").exists()
 
 
+class TestMultiDocumentIntegration:
+    """Bodies of two real documents go into one 3MF (#15)."""
+
+    @skip_if_no_freecad
+    def test_two_documents_export_into_one_3mf(self, tmp_path, examples_dir):
+        sources = [examples_dir / "example.FCStd", examples_dir / "example_properties.FCStd"]
+        before = [p.read_bytes() for p in sources]
+        config = (
+            "export:\n"
+            f"  - name: Kit\n    source: {sources[0]}\n    body_source: config\n    bodies: [Body]\n"
+            f"    documents:\n      - source: {sources[1]}\n"
+            # Body001 is Ball, Body003 is Angles; the Names 'Cube' and 'Ball' belong to App::Link objects
+            "        bodies: [Body001, {body: Body003, position: [60, 0, 0]}, {body: Body003, position: [120, 0, 0]}]\n"
+        )
+
+        files = TestOutputRootEndToEnd._run_export(tmp_path / "kit", config)
+
+        assert files == ["prints/Kit.3mf"]
+        boxes = _read_3mf_bboxes(tmp_path / "kit" / "prints" / "Kit.3mf")
+        assert sorted(boxes) == ["Kit_Angles", "Kit_Angles_2", "Kit_Ball", "Kit_Cube"]
+        assert boxes["Kit_Angles_2"][0] - boxes["Kit_Angles"][0] == pytest.approx(60, abs=1e-3)
+        assert [p.read_bytes() for p in sources] == before  # the copies are never saved
+
+    @staticmethod
+    def _main_errors(item, dry_run):
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        return "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_missing_body_and_label_clash_fail(self, tmp_path, examples_dir, dry_run):
+        item = {
+            "name": "Kit",
+            "source": str(examples_dir / "example.FCStd"),
+            "output": str(tmp_path / "Kit.3mf"),
+            "bodies": ["Body"],
+            "documents": [{"source": str(examples_dir / "example_properties.FCStd"), "bodies": ["Body001", "Typo"]}],
+        }
+        text = self._main_errors(item, dry_run)
+        assert "'Kit'" in text and "'Typo' not found in" in text and "example_properties.FCStd" in text
+
+        item["documents"][0]["bodies"] = ["Body"]  # Label 'Cube', like Body in example.FCStd
+        text = self._main_errors(item, dry_run)
+        assert "'Kit'" in text and "body 'Cube'" in text and "same Label" in text
+        assert not (tmp_path / "Kit.3mf").exists()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
