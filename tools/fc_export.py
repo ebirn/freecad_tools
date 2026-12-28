@@ -1641,21 +1641,26 @@ def validate_documents_config(item):
     documents = item.get("documents")
     if documents is None:
         return True, None
-    if (
-        isinstance(documents, list)
-        and documents
-        and all(
-            isinstance(d, dict) and isinstance(d.get("source"), str) and isinstance(d.get("bodies"), list)
-            for d in documents
-        )
-        and all(d["source"] and d["bodies"] for d in documents)
-    ):
-        return True, None
-    return (
-        False,
-        f"Export item '{item.get('name', 'unnamed')}': documents must be a non-empty list of "
-        "{source: <file.FCStd>, bodies: [...]} entries, each with at least one body",
-    )
+    prefix = f"Export item '{item.get('name', 'unnamed')}'"
+    if not isinstance(documents, list) or not documents:
+        return False, f"{prefix}: documents must be a non-empty list of {{source: <file.FCStd>, bodies: [...]}} entries"
+    for index, entry in enumerate(documents):
+        where = f"{prefix}: documents[{index}]"
+        if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
+            return False, f"{where} must be a mapping with a source file, got {entry!r}"
+        unknown = sorted(set(entry) - {"source", "bodies"})
+        if unknown:
+            return False, (
+                f"{where} has unknown keys {unknown}; an entry has only source and bodies. "
+                "Put rotation and position on the body: {body: <name>, rotation: ..., position: ...}"
+            )
+        if not isinstance(entry.get("bodies"), list) or not entry["bodies"]:
+            return False, f"{where} needs a non-empty bodies list"
+        for spec in entry["bodies"]:
+            ids = body_specs_to_identifiers([spec])
+            if not (ids and isinstance(ids[0], str) and ids[0]):
+                return False, f"{where}: body {spec!r} must be a Name or Label, or a mapping with a body key"
+    return True, None
 
 
 def parse_body_specs(bodies_config):
@@ -2005,6 +2010,7 @@ def load_config():
         documents_valid, documents_error = validate_documents_config(item)
         if not documents_valid:
             logger.error(documents_error)
+            remove_stale_output(item.get("output"))
             sys.exit(1)
         for document in item.get("documents") or []:
             document["source"] = resolve_relative_path(document["source"], base_dir)
@@ -2082,6 +2088,7 @@ def plate_part_shapes(doc, bodies):
     seen = {}
     for body_id, rotation, position in parse_body_specs(bodies):
         obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
+        obj_label = export_label(obj, obj_label) if obj is not None else obj_label
         if obj is None or not has_shape(obj) or transform_value_problem(body_id, rotation, position):
             continue  # reported by the body name check or by check_plate
         seen[obj_name] = seen.get(obj_name, 0) + 1
@@ -2152,23 +2159,47 @@ def check_fcstd_readable(source):
     return None
 
 
-def add_document_bodies(doc, item):
+def export_label(obj, label=None):
+    """Label for STL and 3MF names: a copy from another document keeps the Label of its original body."""
+    source_label = getattr(obj, "SourceLabel", None)
+    return source_label if isinstance(source_label, str) and source_label else (label or obj.Label)
+
+
+def _same_file(path_a, path_b):
+    """True if both paths name the same file, also through a symlink or another spelling of the path."""
+    if os.path.realpath(path_a) == os.path.realpath(path_b):
+        return True
+    try:
+        return os.path.samefile(path_a, path_b)
+    except OSError:
+        return False
+
+
+def add_document_bodies(doc, item, source_bodies):
     """Copy the bodies of the item's documents list into doc, so the plate check and export treat them alike.
 
-    Each body is copied once as a Part::Feature with the same Label and shape. Returns
-    (body_specs, problems, added_names): the specs name the copies, in config order, with their
-    rotation and position. The caller removes the added_names objects from doc after the export.
+    Resolve source_bodies in doc before this call: the copies can match a source name. Each body is
+    copied once as a Part::Feature with its shape and a SourceLabel property that holds the original
+    Label (FreeCAD renames a Label that is already in doc). Returns (body_specs, problems, added_names):
+    the specs name the copies, in config order, with their rotation and position. The caller removes
+    the added_names objects from doc after the export.
     """
     export_name = item.get("name", "export")
     specs, problems, added = [], [], []
-    opened = {os.path.abspath(item["source"])}
+    opened = [item["source"]]
+    # The 3MF object names come from the Labels, so the exported bodies must have different Labels.
+    exported_labels = set()
+    for body_id in body_specs_to_identifiers(source_bodies):
+        obj = resolve_object_identifier(doc, body_id)[0]
+        if obj is not None:
+            exported_labels.add(export_label(obj))
     for entry in item.get("documents") or []:
         source = entry["source"]
         prefix = f"Export item '{export_name}': document '{source}'"
-        if os.path.abspath(source) in opened:
+        if any(_same_file(source, path) for path in opened):
             problems.append(f"{prefix} is already a source of this item; list each document once")
             continue
-        opened.add(os.path.abspath(source))
+        opened.append(source)
         if not os.path.exists(source):
             problems.append(f"{prefix} does not exist")
             continue
@@ -2193,14 +2224,17 @@ def add_document_bodies(doc, item):
                 obj, obj_name, obj_label = resolve_object_identifier(other, body_specs_to_identifiers([spec])[0])
                 if obj_name not in copies:
                     copies[obj_name] = None
-                    # FreeCAD renames a duplicate Label, which would change the object name in the 3MF.
-                    if any(getattr(o, "Label", None) == obj_label for o in doc.Objects):
+                    if obj_label in exported_labels:
                         problems.append(
                             f"Export item '{export_name}': body '{obj_label}' in '{source}' has the same Label as an "
-                            f"object in '{item['source']}' or in an earlier document of this item; rename one of them"
+                            "exported body of the source document or of an earlier document of this item; "
+                            "rename one of them"
                         )
                     else:
+                        exported_labels.add(obj_label)
                         copy = doc.addObject("Part::Feature", "MultiDocumentBody")
+                        copy.addProperty("App::PropertyString", "SourceLabel")
+                        copy.SourceLabel = obj_label
                         copy.Label = obj_label
                         copy.Shape = obj.Shape.copy()
                         copies[obj_name] = copy.Name
@@ -2244,15 +2278,16 @@ def check_item_names(item):
         if problems:
             available = ", ".join(list_available_bodies(doc)) or "(none)"
             problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
-        document_bodies, document_problems, _ = add_document_bodies(doc, item)
+        if item.get("_body_source") == BODY_SOURCE_PROPERTIES and (item.get("plate") or item.get("documents")):
+            source_bodies = bodies_from_properties(doc)
+        else:
+            source_bodies = item.get("bodies", [])
+        # Source names are resolved above, before the copies from other documents exist.
+        document_bodies, document_problems, _ = add_document_bodies(doc, item, source_bodies)
         problems += document_problems
         if item.get("plate"):
             # check_plate skips bodies that do not resolve; those are reported above.
-            if item.get("_body_source") == BODY_SOURCE_PROPERTIES:
-                plate_bodies = bodies_from_properties(doc)
-            else:
-                plate_bodies = item.get("bodies", [])
-            plate_bodies = list(plate_bodies) + document_bodies
+            plate_bodies = list(source_bodies) + document_bodies
             problems += [
                 f"Export item '{export_name}': {p}" for p in check_plate(doc, plate_bodies, item["plate"]["size"])
             ]
@@ -2275,6 +2310,7 @@ def export_bodies(doc, bodies, output_path, export_name=""):
         os.makedirs(output_dir, exist_ok=True)
     for body_id in body_ids:
         obj, body_name, body_label = resolve_object_identifier(doc, body_id)
+        body_label = export_label(obj, body_label)
         logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
         try:
             # Calculate tessellation tolerance based on object size
@@ -2393,6 +2429,7 @@ def export_bodies_to_3mf_with_template(
         for body_id, rotation, position in parsed_bodies:
             # Resolve object by Name or Label (all bodies were checked above)
             obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
+            obj_label = export_label(obj, obj_label)
 
             try:
                 # Calculate tessellation tolerance based on object size
@@ -3453,10 +3490,12 @@ def main():
             document_copies = []
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
                 if item.get("documents"):
-                    document_bodies, document_problems, document_copies = add_document_bodies(doc, item)
+                    # Check the source names before the copies exist: a copy can match a source name.
+                    source_ok = report_missing_bodies(doc, body_specs_to_identifiers(bodies), export_name)
+                    document_bodies, document_problems, document_copies = add_document_bodies(doc, item, bodies)
                     for problem in document_problems:
                         log_failure(problem)
-                    if document_problems:
+                    if document_problems or not source_ok:
                         remove_stale_output(output)
                         FreeCAD.closeDocument(doc_name)
                         sys.exit(1)

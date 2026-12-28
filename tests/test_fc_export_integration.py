@@ -1124,8 +1124,21 @@ class TestMultiDocumentIntegration:
         assert boxes["Kit_Angles_2"][0] - boxes["Kit_Angles"][0] == pytest.approx(60, abs=1e-3)
         assert [p.read_bytes() for p in sources] == before  # the copies are never saved
 
+    @skip_if_no_freecad
+    def test_unexported_object_with_the_same_label_is_no_clash(self, tmp_path, examples_dir):
+        """example.FCStd has an unexported body labeled Cube; the Cube of the other file keeps its 3MF name."""
+        config = (
+            "export:\n"
+            f"  - name: Kit\n    source: {examples_dir / 'example.FCStd'}\n    body_source: config\n"
+            "    bodies: [Body001]\n"
+            f"    documents:\n      - source: {examples_dir / 'example_properties.FCStd'}\n        bodies: [Body]\n"
+        )
+        assert TestOutputRootEndToEnd._run_export(tmp_path / "dry", config, "--dry-run") == []
+        assert TestOutputRootEndToEnd._run_export(tmp_path / "kit", config) == ["prints/Kit.3mf"]
+        assert sorted(_read_3mf_bboxes(tmp_path / "kit" / "prints" / "Kit.3mf")) == ["Kit_Cube", "Kit_Sphere"]
+
     @staticmethod
-    def _main_errors(item, dry_run):
+    def _main(item, dry_run):
         with (
             patch.object(fc_export, "dry_run_mode", dry_run),
             patch.object(fc_export, "list_exports_mode", False),
@@ -1138,25 +1151,41 @@ class TestMultiDocumentIntegration:
         ):
             with pytest.raises(SystemExit):
                 fc_export.main()
-        mock_exit.assert_called_once_with(1)
-        return "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+        return mock_exit.call_args.args[0], "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
 
-    @skip_if_no_freecad
-    @pytest.mark.parametrize("dry_run", [False, True])
-    def test_missing_body_and_label_clash_fail(self, tmp_path, examples_dir, dry_run):
-        item = {
+    def _item(self, tmp_path, examples_dir, bodies, document_bodies):
+        return {
             "name": "Kit",
             "source": str(examples_dir / "example.FCStd"),
             "output": str(tmp_path / "Kit.3mf"),
-            "bodies": ["Body"],
-            "documents": [{"source": str(examples_dir / "example_properties.FCStd"), "bodies": ["Body001", "Typo"]}],
+            "bodies": bodies,
+            "documents": [{"source": str(examples_dir / "example_properties.FCStd"), "bodies": document_bodies}],
         }
-        text = self._main_errors(item, dry_run)
-        assert "'Kit'" in text and "'Typo' not found in" in text and "example_properties.FCStd" in text
 
-        item["documents"][0]["bodies"] = ["Body"]  # Label 'Cube', like Body in example.FCStd
-        text = self._main_errors(item, dry_run)
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_missing_body_and_label_clash_fail_and_remove_the_old_3mf(self, tmp_path, examples_dir, dry_run):
+        output = tmp_path / "Kit.3mf"
+        code, text = self._main(self._item(tmp_path, examples_dir, ["Body"], ["Body001"]), dry_run=False)
+        assert code == 0 and output.exists(), text  # an old 3MF from a successful run
+
+        code, text = self._main(self._item(tmp_path, examples_dir, ["Body"], ["Body001", "Typo"]), dry_run)
+        assert code == 1
+        assert "'Kit'" in text and "'Typo' not found in" in text and "example_properties.FCStd" in text
+        assert output.exists() == dry_run  # the dry run writes and removes nothing
+
+        code, text = self._main(self._item(tmp_path, examples_dir, ["Body"], ["Body"]), dry_run)  # both Cube
+        assert code == 1
         assert "'Kit'" in text and "body 'Cube'" in text and "same Label" in text
+        assert output.exists() == dry_run
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_source_body_that_only_a_document_has_fails(self, tmp_path, examples_dir, dry_run):
+        """Angles is not in example.FCStd; Body003 of example_properties.FCStd has that Label."""
+        code, text = self._main(self._item(tmp_path, examples_dir, ["Body", "Angles"], ["Body003"]), dry_run)
+        assert code == 1
+        assert "'Angles' not found in" in text and "example.FCStd" in text
         assert not (tmp_path / "Kit.3mf").exists()
 
 

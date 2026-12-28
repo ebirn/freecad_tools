@@ -1123,15 +1123,18 @@ export:
 
 - The 3MF file holds the bodies of `source` first, then the bodies of each document in the order of the list.
   A relative `documents[].source` resolves like `source`.
-- Each document needs a `bodies` list. A body is a Name or Label, or a mapping with `rotation` and `position`,
-  as in `bodies`. A body can be listed more than once.
+- Each document needs a `bodies` list. A body is a Name or Label, or a mapping with `body`, `rotation` and
+  `position`, as in `bodies`. A body can be listed more than once. A document entry has only `source` and
+  `bodies`: put `rotation` and `position` on each body.
 - `plate` checks the bodies of all documents together. `template`, `metadata`, `keep_stl`, `output_root` and
   the slicer work as for one document.
 - TechDraw, screenshots and BOM use the `source` document only.
+- The names in `bodies` must be in `source`. A name that only another document has is a missing body.
+- The object names in the 3MF come from the body Labels. Two exported bodies with the same Label fail the
+  item. Rename one of them in FreeCAD. Other objects with the same Label are no problem.
 - The export and `--dry-run` fail with the item name, the document and the body if a document does not exist,
-  is corrupt, is listed twice or is the item's `source`, if a body is missing, or if a body has the same Label
-  as an object in `source` or in an earlier document. The object names in the 3MF come from the Labels, so
-  they must be unique. Rename one of the two objects.
+  is corrupt, or is listed twice (also through a symlink), if a body is missing or malformed, or if two
+  exported bodies have the same Label.
 
 ---
 

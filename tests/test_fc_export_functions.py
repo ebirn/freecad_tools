@@ -2548,6 +2548,7 @@ class _StubEditableDoc(_StubDoc):
 
     def addObject(self, type_id, name):  # noqa: N802 - mirrors the FreeCAD API
         obj = _StubObj(f"{name}{len(self.Objects):03d}", type_id=type_id)
+        obj.addProperty = lambda _type, prop_name: setattr(obj, prop_name, "")
         self.Objects.append(obj)
         return obj
 
@@ -2571,7 +2572,7 @@ class TestMultiDocument:
             patch("fc_export.FreeCAD.open", side_effect=docs),
             patch("fc_export.FreeCAD.closeDocument") as mock_close,
         ):
-            result = fc_export.add_document_bodies(doc, item)
+            result = fc_export.add_document_bodies(doc, item, item.get("bodies", []))
         return (*result, mock_close)
 
     def test_load_config_resolves_document_sources(self, tmp_path):
@@ -2685,6 +2686,7 @@ class TestMultiDocument:
         item = {
             "name": "Kit",
             "source": src_a,
+            "bodies": ["Base"],
             "documents": [{"source": src_b, "bodies": ["Base", "Lid"]}, {"source": src_c, "bodies": ["Lid"]}],
         }
 
@@ -2694,6 +2696,119 @@ class TestMultiDocument:
         assert len(problems) == 2
         assert "'Base'" in problems[0] and src_b in problems[0] and "Label" in problems[0]
         assert "'Lid'" in problems[1] and src_c in problems[1] and "'Kit'" in problems[1]
+
+    def test_label_of_an_object_that_is_not_exported_is_no_clash(self, tmp_path):
+        """Two plain files that both have a "Body" label can be combined; the 3MF name keeps the Label."""
+        src_a, src_b = self._sources(tmp_path, "a.FCStd", "b.FCStd")
+        main_doc = _StubEditableDoc([_StubObj("Body", "Body"), _StubObj("Body001", "Base")], src_a)
+        doc_b = _StubDoc([_StubObj("Body", "Body")], src_b)
+        item = {
+            "name": "Kit",
+            "source": src_a,
+            "bodies": ["Base"],
+            "documents": [{"source": src_b, "bodies": ["Body"]}],
+        }
+
+        specs, problems, added, _ = self._add(main_doc, item, [doc_b])
+
+        assert problems == []
+        copy = main_doc.getObject(added[0])
+        assert specs == [added[0]]
+        assert copy.SourceLabel == "Body"
+        assert fc_export.export_label(copy) == "Body"
+        assert fc_export.export_label(main_doc.getObject("Body001")) == "Base"
+        assert fc_export.export_label(MagicMock(Label="Mocked")) == "Mocked"
+
+    def test_symlink_to_the_source_is_already_a_source(self, tmp_path):
+        (src_a,) = self._sources(tmp_path, "a.FCStd")
+        link = tmp_path / "link.FCStd"
+        link.symlink_to(src_a)
+        main_doc = _StubEditableDoc([_StubObj("Body", "Base")], src_a)
+        item = {
+            "name": "Kit",
+            "source": src_a,
+            "bodies": ["Base"],
+            "documents": [{"source": str(link), "bodies": ["Base"]}],
+        }
+
+        specs, problems, _, _ = self._add(main_doc, item, [])
+
+        assert specs == []
+        assert len(problems) == 1 and "already a source" in problems[0] and str(link) in problems[0]
+
+    @pytest.mark.parametrize("spec", [{"name": "Body001"}, {"body": ""}, None, "", 3])
+    def test_load_config_rejects_malformed_document_body_and_removes_stale_3mf(self, tmp_path, spec, caplog):
+        stale = tmp_path / "prints" / "Kit.3mf"
+        stale.parent.mkdir()
+        stale.write_text("old 3mf", encoding="utf-8")
+        items = [
+            {
+                "name": "Kit",
+                "source": "a.FCStd",
+                "bodies": ["Base"],
+                "documents": [{"source": "b.FCStd", "bodies": ["Lid", spec]}],
+            }
+        ]
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("fc_export.sys.exit", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            TestLoadConfig._load(None, tmp_path, items)
+        text = caplog.text
+        assert "'Kit'" in text and "documents[0]" in text and repr(spec) in text
+        assert not stale.exists()
+
+    @pytest.mark.parametrize("key", ["rotation", "position", "output"])
+    def test_load_config_rejects_unknown_document_keys(self, tmp_path, key, caplog):
+        items = [
+            {
+                "name": "Kit",
+                "source": "a.FCStd",
+                "bodies": ["Base"],
+                "documents": [{"source": "b.FCStd", "bodies": ["Lid"], key: [0, 0, 90]}],
+            }
+        ]
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("fc_export.sys.exit", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            TestLoadConfig._load(None, tmp_path, items)
+        assert "'Kit'" in caplog.text and "documents[0]" in caplog.text and key in caplog.text
+        assert "rotation and position on the body" in caplog.text
+
+    def test_source_body_found_only_in_a_document_fails_the_export(self, tmp_path):
+        """A source body name must resolve in source, not in a copy from another document."""
+        src_a, src_b = self._sources(tmp_path, "a.FCStd", "b.FCStd")
+        docs = [_StubEditableDoc([_StubObj("Body", "Base")], src_a), _StubDoc([_StubObj("Body003", "Angles")], src_b)]
+        extra = {"bodies": ["Base", "Angles"], "documents": [{"source": src_b, "bodies": ["Body003"]}]}
+
+        mock_export, _, mock_exit, text, output = self._main(tmp_path, docs, extra)
+
+        mock_exit.assert_called_once_with(1)
+        mock_export.assert_not_called()
+        assert "'Angles' not found" in text and src_a in text
+        assert not output.exists()
+
+    def test_3mf_object_name_comes_from_the_source_label(self, tmp_path):
+        copy = _StubObj("MultiDocumentBody001", "Lid001")  # FreeCAD renamed the Label: "Lid" is taken
+        copy.SourceLabel = "Lid"
+        doc = _StubDoc([_StubObj("Body", "Body"), _StubObj("Pad", "Lid", shape=False), copy])
+        labels = []
+
+        def fake_run(cmd, **kwargs):
+            labels.extend(f["label"] for f in json.loads(Path(cmd[-1]).read_text())["stl_files"])
+            Path(json.loads(Path(cmd[-1]).read_text())["output_path"]).write_bytes(b"3mf")
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch("fc_export.subprocess.run", side_effect=fake_run):
+            ok = fc_export.export_bodies_to_3mf_with_template(
+                doc, ["Body", "MultiDocumentBody001"], str(tmp_path / "Kit.3mf"), export_name="Kit"
+            )
+
+        assert ok is True
+        assert labels == ["Kit_Body", "Kit_Lid"]
 
     def test_document_listed_twice_fails(self, tmp_path):
         src_a, src_b = self._sources(tmp_path, "a.FCStd", "b.FCStd")
