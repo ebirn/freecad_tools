@@ -272,8 +272,24 @@ Files:
   workflow files and `examples/` or `templates/` paths named in the docs must exist, caller workflows must
   match the reusable workflow inputs, and the README input tables must list every `workflow_call` input with
   its default. When you change a reusable workflow input, update the README table in the same change.
+  Relative links and `#anchor` links in README.md must resolve: if you rename a heading, update its links.
 - Each user-facing change gets a line under `[Unreleased]` in `CHANGELOG.md` (Keep a Changelog sections:
   Added, Changed, Fixed) and, where needed, an update in `README.md`.
+
+#### Writing style
+
+Write documentation, CHANGELOG entries, and PR and issue text in plain technical English. Agents that have
+the skill `agency:plain-technical-english` use it as the reference. The main rules:
+
+- State each fact once. Link to the other place instead of repeating it.
+- No ceremony and no marketing: no emoji, no "NEW!", no "comprehensive", no closing recap.
+- Short, complete sentences in the active voice, with the real actor: at most 20 words in a step, 25 in a
+  description.
+- One term per thing. Do not change the term in the same text.
+- Procedures are numbered steps, one action each, in the imperative. Put a condition first ("If ..., ...").
+- No Latin abbreviations (e.g., i.e., etc.), no semicolons, no contractions.
+- A CHANGELOG entry says what changed for the user and, if behaviour changed, what was true before.
+- Leave code, commands, identifiers and quoted errors as they are.
 
 ## Pre-commit hooks
 
