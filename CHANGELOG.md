@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- README section "Consumer Integration Guide": ordered setup steps for a FreeCAD project repository, from a
+  local export to nightly and versioned releases, with pinning and upgrade steps (#45).
 - AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
   another repository, with a block to copy into that repository's `AGENTS.md` (#46).
 
