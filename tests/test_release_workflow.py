@@ -367,3 +367,236 @@ class TestDryRun:
         assert "if" not in jobs["validate-release-readiness"]
         assert "if" not in jobs["validate-export-config"]
         assert jobs["validate-export-config"]["with"]["dry_run"] == "${{ inputs.dry_run }}"
+
+
+ARCHIVES = ["demo-artifacts.tar.gz", "demo-artifacts.zip"]
+ARCHIVES_V1 = ["demo-artifacts-v1.0.0.tar.gz", "demo-artifacts-v1.0.0.zip"]
+EXAMPLE = {"generated_paths": "docs prints", "asset_paths": "prints/*.3mf docs/*.csv docs/*.pdf"}
+
+
+def _write(root, *paths):
+    for path in paths:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(path)
+
+
+def _notes_assets(repo):
+    notes = (repo.checkout / "dist" / "release-notes.md").read_text()
+    section = notes.split("## Assets\n", 1)[1].split("\n\n", 1)[0]
+    return [line[2:] for line in section.splitlines()]
+
+
+@pytest.fixture(name="plates")
+def _plates(repo):
+    """Generated plates and BOMs, as the export artifact download leaves them."""
+    _write(
+        repo.checkout / "generated",
+        "prints/plate_a.3mf",
+        "prints/plate b.3mf",
+        "docs/bom.csv",
+        "docs/bom.pdf",
+    )
+    return repo
+
+
+class TestAssetPaths:
+    """#58: files selected by asset_paths become separate release assets."""
+
+    def test_without_asset_paths_uploads_archives_and_deletes_nothing(self, repo):
+        # Given
+        repo.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": ["hand.txt"]}})
+
+        # When
+        result = repo.publish(SHA2, is_rolling_release=True)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert repo.state["releases"]["nightly"]["assets"] == ["hand.txt", *ARCHIVES]
+        assert [c for c in repo.calls if c[:2] == ["release", "delete-asset"]] == []
+        assert _notes_assets(repo) == ARCHIVES
+
+    def test_example_patterns_attach_each_file(self, plates):
+        # Given / When
+        result = plates.publish(SHA1, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert sorted(plates.state["releases"]["nightly"]["assets"]) == sorted(
+            [*ARCHIVES, "plate_a.3mf", "plate.b.3mf", "bom.csv", "bom.pdf"]
+        )
+
+    def test_name_with_space_gets_github_name(self, plates):
+        # Given / When
+        result = plates.publish(SHA1, release_tag="v1.0.0", generated_paths="prints", asset_paths="prints/plate*b.3mf")
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert plates.state["releases"]["v1.0.0"]["assets"] == [*ARCHIVES_V1, "plate.b.3mf"]
+
+    def test_patterns_separated_by_newlines_and_committed_files(self, plates):
+        # Given
+        _write(plates.checkout, "images/photo.png")
+
+        # When
+        result = plates.publish(
+            SHA1, release_tag="v1.0.0", generated_paths="docs", asset_paths="docs/bom.csv\nimages/*.png\n"
+        )
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert plates.state["releases"]["v1.0.0"]["assets"] == [*ARCHIVES_V1, "bom.csv", "photo.png"]
+
+    def test_notes_list_equals_release_assets(self, plates):
+        # Given / When
+        result = plates.publish(SHA1, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert sorted(_notes_assets(plates)) == sorted(plates.state["releases"]["nightly"]["assets"])
+
+    def test_pattern_without_match_fails_before_release_changes(self, plates):
+        # Given
+        before = {"nightly": {"prerelease": True, "assets": ["plate_a.3mf"]}}
+        plates.set_state(tags={"nightly": SHA1}, releases=before)
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, generated_paths="prints", asset_paths="prints/*.stl")
+
+        # Then
+        assert result.returncode != 0
+        assert "prints/*.stl" in result.stderr
+        assert plates.changing_calls() == []
+        assert plates.state == {"tags": {"nightly": SHA1}, "releases": before}
+
+    def test_name_collision_fails_and_lists_both_paths(self, plates):
+        # Given
+        _write(plates.checkout, "parts/plate_a.3mf")
+
+        # When
+        result = plates.publish(
+            SHA1, is_rolling_release=True, generated_paths="prints", asset_paths="prints/*.3mf parts/*.3mf"
+        )
+
+        # Then
+        assert result.returncode != 0
+        assert "prints/plate_a.3mf" in result.stderr
+        assert "parts/plate_a.3mf" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_collision_after_github_renaming_fails(self, plates):
+        # Given: "plate b.3mf" and "plate.b.3mf" are both stored as "plate.b.3mf"
+        _write(plates.checkout, "parts/plate.b.3mf")
+
+        # When
+        result = plates.publish(
+            SHA1, is_rolling_release=True, generated_paths="prints", asset_paths="prints/*.3mf parts/*.3mf"
+        )
+
+        # Then
+        assert result.returncode != 0
+        assert "prints/plate b.3mf" in result.stderr
+        assert "parts/plate.b.3mf" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_collision_with_archive_fails(self, plates):
+        # Given
+        _write(plates.checkout, "extra/demo-artifacts.zip")
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, asset_paths="extra/*.zip")
+
+        # Then
+        assert result.returncode != 0
+        assert "extra/demo-artifacts.zip" in result.stderr
+        assert "dist/demo-artifacts.zip" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_same_file_from_two_patterns_is_not_a_collision(self, plates):
+        # Given / When
+        result = plates.publish(
+            SHA1, release_tag="v1.0.0", generated_paths="docs", asset_paths="docs/*.csv docs/bom.csv"
+        )
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert plates.state["releases"]["v1.0.0"]["assets"] == [*ARCHIVES_V1, "bom.csv"]
+
+
+class TestRollingAssetCleanup:
+    """#58: a rolling run removes its own stale assets, and only those."""
+
+    def test_second_run_removes_asset_of_removed_file(self, plates):
+        # Given
+        first = plates.publish(SHA1, is_rolling_release=True, **EXAMPLE)
+        assert first.returncode == 0, first.stderr
+        (plates.checkout / "generated" / "prints" / "plate b.3mf").unlink()
+        shutil.rmtree(plates.checkout / "prints")
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert "plate.b.3mf" not in plates.state["releases"]["nightly"]["assets"]
+        assert sorted(plates.state["releases"]["nightly"]["assets"]) == sorted(_notes_assets(plates))
+
+    def test_cleanup_also_removes_assets_added_by_hand(self, plates):
+        # Given
+        plates.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": ["hand.txt"]}})
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert "hand.txt" not in plates.state["releases"]["nightly"]["assets"]
+
+    def test_failed_upload_removes_nothing(self, plates):
+        # Given
+        before = {"nightly": {"prerelease": True, "assets": ["old_plate.3mf", *ARCHIVES]}}
+        plates.set_state(tags={"nightly": SHA1}, releases=before)
+
+        # When
+        result = plates.publish(SHA2, fail="release upload", is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode != 0
+        assert [c for c in plates.calls if c[:2] == ["release", "delete-asset"]] == []
+        assert plates.state["releases"]["nightly"]["assets"] == before["nightly"]["assets"]
+
+    def test_rolling_cleanup_leaves_other_releases_unchanged(self, plates):
+        # Given
+        older = {"prerelease": False, "assets": ["old_plate.3mf", "demo-artifacts-v0.9.zip"]}
+        plates.set_state(
+            tags={"v0.9": SHA1, "nightly": SHA1},
+            releases={"v0.9": older, "nightly": {"prerelease": True, "assets": ["old_plate.3mf"]}},
+        )
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert plates.state["releases"]["v0.9"] == older
+        assert "old_plate.3mf" not in plates.state["releases"]["nightly"]["assets"]
+        deletes = [c for c in plates.calls if c[:2] == ["release", "delete-asset"]]
+        assert deletes and all(c[2] == "nightly" for c in deletes)
+
+    def test_versioned_release_deletes_no_assets(self, plates):
+        # Given
+        plates.set_state(
+            tags={"v1.0.0": SHA1, "nightly": SHA1},
+            releases={
+                "v1.0.0": {"prerelease": False, "assets": ["old_plate.3mf"]},
+                "nightly": {"prerelease": True, "assets": ["old_plate.3mf"]},
+            },
+        )
+
+        # When
+        result = plates.publish(SHA2, release_tag="v1.0.0", **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert [c for c in plates.calls if c[:2] == ["release", "delete-asset"]] == []
+        assert "old_plate.3mf" in plates.state["releases"]["v1.0.0"]["assets"]
+        assert plates.state["releases"]["nightly"]["assets"] == ["old_plate.3mf"]
