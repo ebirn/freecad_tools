@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
+  another repository, with a block to copy into that repository's `AGENTS.md` (#46).
+
 ### Changed
 
 - README.md and CHANGELOG.md use plain technical English. The README now says correctly that no release
