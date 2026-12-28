@@ -5,6 +5,8 @@
   "description": "Export items and macro settings for freecad_tools. See README 'Full Configuration Reference'.",
   "type": "object",
   "additionalProperties": false,
+  "patternProperties": {"^x-": {"description": "Extension keys, for example YAML anchors. Ignored by the tools."}},
+  "errorMessage": "allowed top-level keys: export, output_root, macros, $schema, and extension keys starting with 'x-'",
   "properties": {
     "$schema": {"type": "string", "description": "Schema reference for editors."},
     "output_root": {
@@ -22,21 +24,22 @@
     }
   },
   "$defs": {
-    "vector3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "numeric": {"type": ["number", "string"], "pattern": "^\\s*[-+]?[0-9]*\\.?[0-9]+\\s*$"},
+    "vector3": {"type": "array", "items": {"$ref": "#/$defs/numeric"}, "minItems": 3, "maxItems": 3},
+    "offOrMapping": {"type": ["object", "boolean", "null"], "not": {"const": true}},
     "stringList": {"type": "array", "items": {"type": "string"}},
     "rotation": {
       "description": "Euler [x, y, z] degrees, or axis/angle {axis: [x, y, z], angle: deg}.",
       "type": ["array", "object"],
-      "items": {"type": "number"},
+      "items": {"$ref": "#/$defs/numeric"},
       "minItems": 3,
       "maxItems": 3,
       "required": ["axis", "angle"],
-      "properties": {"axis": {"$ref": "#/$defs/vector3"}, "angle": {"type": "number"}}
+      "properties": {"axis": {"$ref": "#/$defs/vector3"}, "angle": {"$ref": "#/$defs/numeric"}}
     },
     "bodySpec": {
       "description": "Body Name or Label, or {body, rotation, position}.",
       "type": ["string", "object"],
-      "required": ["body"],
       "properties": {
         "body": {"type": "string"},
         "rotation": {"$ref": "#/$defs/rotation"},
@@ -65,18 +68,18 @@
       "type": "object",
       "required": ["source"],
       "properties": {
-        "name": {"type": "string"},
+        "name": {"type": ["string", "number"]},
         "source": {"type": "string", "description": "FreeCAD .FCStd file."},
-        "body_source": {"enum": ["config", "properties"]},
+        "body_source": {"enum": ["config", "properties", null]},
         "bodies": {"type": ["array", "null"], "items": {"$ref": "#/$defs/bodySpec"}},
-        "output": {"type": "string"},
-        "template": {"type": "string"},
-        "keep_stl": {"type": "boolean"},
-        "stl_output_dir": {"type": "string"},
-        "metadata": {"type": ["object", "null"]},
-        "techdraw_source": {"type": "string", "description": "all | config"},
+        "output": {"type": ["string", "null"]},
+        "template": {"type": ["string", "null"]},
+        "keep_stl": {"type": ["boolean", "null"]},
+        "stl_output_dir": {"type": ["string", "null"]},
+        "metadata": {"$ref": "#/$defs/offOrMapping"},
+        "techdraw_source": {"type": ["string", "null"], "description": "all | config"},
         "techdraw": {
-          "type": ["object", "null"],
+          "$ref": "#/$defs/offOrMapping",
           "properties": {
             "pages": {"$ref": "#/$defs/stringList"},
             "output_dir": {"type": "string"},
@@ -84,7 +87,7 @@
             "instructions": {"type": "string"}
           }
         },
-        "screenshot_source": {"type": "string", "description": "export | config"},
+        "screenshot_source": {"type": ["string", "null"], "description": "export | config"},
         "screenshots": {
           "description": "true for defaults, or a mapping.",
           "type": ["boolean", "object", "null"],
@@ -101,12 +104,13 @@
         },
         "bom": {
           "description": "One BOM mapping, or a list of them.",
-          "type": ["object", "array", "null"],
+          "type": ["object", "array", "boolean", "null"],
+          "not": {"const": true},
           "$ref": "#/$defs/bom",
           "items": {"$ref": "#/$defs/bom", "type": "object"}
         },
         "slicer": {
-          "type": ["object", "null"],
+          "$ref": "#/$defs/offOrMapping",
           "properties": {
             "enabled": {"type": "boolean"},
             "engine": {"type": "string", "description": "prusa | orca"},
@@ -123,17 +127,23 @@
         }
       }
     },
+    "removedParam": {
+      "not": {},
+      "errorMessage": "param1_name/param1_values was removed in v0.6.0; use the 'parameters' list"
+    },
     "generateVariantConfigs": {
       "type": ["object", "null"],
       "properties": {
         "spreadsheet_label": {"type": "string"},
+        "param1_name": {"$ref": "#/$defs/removedParam"},
+        "param1_values": {"$ref": "#/$defs/removedParam"},
         "parameters": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "name": {"type": "string"},
-              "values": {"type": ["array", "string", "number", "null"]},
+              "values": {"description": "List, or comma-separated string."},
               "start": {"type": ["number", "string"]},
               "stop": {"type": ["number", "string"]},
               "step": {"type": ["number", "string"]}

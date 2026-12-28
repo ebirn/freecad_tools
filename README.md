@@ -462,7 +462,7 @@ If `body_source` is not specified, it is inferred from the `bodies` list:
 | Axis/angle rotation `rotation: {axis: [x, y, z], angle: deg}` | Supported | v0.3.0 |
 | `bom:` as a single mapping | Supported | v0.2.0 |
 | `bom:` as a list of mappings | Supported | v0.3.0 |
-| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list | v0.6.0 |
+| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list; `--dry-run` reports a schema error | v0.6.0 |
 
 ---
 
@@ -982,7 +982,8 @@ MyProject/
 The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. `--dry-run` validates the
 config against it in addition to the existing checks, and reports each problem with its location, for example
 `Config schema error: export[0].bodies[2].rotation: 'angle' is a required property`. Unknown top-level keys are
-errors; unknown keys inside export items and macro sections are allowed.
+errors, except extension keys that start with `x-` (for example `x-defaults: &defaults` for YAML anchors). Unknown
+keys inside export items and macro sections are allowed.
 
 For editor completion and validation (VS Code with the YAML extension, or any yaml-language-server client), add
 this first line to `.freecad_tools/config.yml`:

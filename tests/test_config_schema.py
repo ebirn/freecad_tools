@@ -2,6 +2,7 @@
 """Tests for the JSON Schema of .freecad_tools/config.yml (#48)."""
 
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -18,7 +19,9 @@ sys.path.insert(0, str(_repo_root / "tools"))
 import export as export_cli  # noqa: E402
 
 SCHEMA_PATH = _repo_root / "tools" / "config.schema.json"
-LEGACY_FIXTURES = sorted((_test_dir / "fixtures" / "legacy_configs").rglob("*.yml"))
+REMOVED_FORMAT = _test_dir / "fixtures" / "legacy_configs" / "generate_variant_configs_param1.yml"
+LEGACY_FIXTURES = sorted(p for p in (_test_dir / "fixtures" / "legacy_configs").rglob("*.yml") if p != REMOVED_FORMAT)
+TOLERATED = _test_dir / "fixtures" / "schema" / "tolerated_values.yml"
 
 
 def _readme_configs():
@@ -44,7 +47,7 @@ def test_schema_is_valid_draft_2020_12():
 
 @pytest.mark.parametrize(
     "path",
-    [_repo_root / "examples" / "config.yml", _test_dir / "export_test_config.yml", *LEGACY_FIXTURES],
+    [_repo_root / "examples" / "config.yml", _test_dir / "export_test_config.yml", *LEGACY_FIXTURES, TOLERATED],
     ids=lambda p: str(p.relative_to(_repo_root)),
 )
 def test_existing_configs_are_valid(path):
@@ -56,10 +59,48 @@ def test_readme_examples_are_valid(config):
     assert _errors(config) == []
 
 
-def test_rejects_unknown_top_level_key():
-    errors = _errors({"exports": []})
+def test_tolerated_values_fixture_loads_in_fc_export(tmp_path, monkeypatch):
+    """The tolerated-values fixture must be accepted by load_config too, or it does not belong there."""
+    import fc_export
+
+    def _raise_exit(code=0):
+        raise SystemExit(code)
+
+    config_file = tmp_path / "config.yml"
+    config_file.write_text(TOLERATED.read_text())
+    (tmp_path / "part.FCStd").write_bytes(b"")
+    monkeypatch.setattr(sys, "exit", _raise_exit)
+    monkeypatch.setattr(fc_export, "CONFIG_FILE", str(config_file))
+    monkeypatch.setattr(fc_export, "PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setattr(fc_export, "output_root_override", None)
+
+    exports = fc_export.load_config()
+
+    assert exports[0]["_body_source"] == "config"
+
+
+def _validate_text(tmp_path, text):
+    config_file = tmp_path / "config.yml"
+    config_file.write_text(text)
+    return export_cli.validate_config_schema(config_file)
+
+
+def test_rejects_unknown_top_level_key_and_names_x_prefix(tmp_path):
+    errors = _validate_text(tmp_path, "exports: []\n")
+    assert len(errors) == 1
+    assert errors[0].startswith("<root>: 'exports' ")
+    assert "x-" in errors[0]
+
+
+def test_accepts_x_extension_keys():
+    assert _errors({"x-anchors": {"source": "a.FCStd"}, "export": []}) == []
+
+
+def test_rejects_removed_param1_name_format(tmp_path):
+    errors = _validate_text(tmp_path, REMOVED_FORMAT.read_text())
     assert errors
-    assert "'exports' was unexpected" in errors[0].message
+    assert all(e.startswith("macros.generate_variant_configs.param") for e in errors)
+    assert all("removed in v0.6.0" in e and "'parameters'" in e for e in errors)
 
 
 def test_rejects_bad_body_source():
@@ -71,7 +112,7 @@ def test_rejects_bad_body_source():
 
 @pytest.mark.parametrize(
     "rotation",
-    [{"axis": [0, 0, 1]}, {"axis": [0, 1], "angle": 45}, {"axis": [0, 0, 1], "angle": "45"}, [0, 45]],
+    [{"axis": [0, 0, 1]}, {"axis": [0, 1], "angle": 45}, {"axis": [0, 0, 1], "angle": "ninety"}, [0, 45]],
 )
 def test_rejects_malformed_rotation(rotation):
     errors = _errors(_valid_item(bodies=["Body", {"body": "Body", "rotation": rotation}]))
@@ -131,7 +172,7 @@ class TestDryRunSchemaCheck:
         code, run = self._run_dry_run(config_file)
 
         assert code != 0
-        assert "export[0].body_source: 'bodies' is not one of ['config', 'properties']" in caplog.text
+        assert "export[0].body_source: 'bodies' is not one of ['config', 'properties', None]" in caplog.text
         run.assert_called_once()  # existing fc_export checks still run
 
     def test_dry_run_passes_valid_config(self, caplog):
@@ -144,3 +185,43 @@ class TestDryRunSchemaCheck:
     def test_dry_run_keeps_fc_export_failure(self):
         code, _ = self._run_dry_run(_repo_root / "examples" / "config.yml", returncode=1)
         assert code == 1
+
+    def test_dry_run_without_jsonschema_warns_and_continues(self, tmp_path, caplog):
+        config_file = tmp_path / "bad.yml"
+        config_file.write_text("exports: []\n")
+
+        with patch.dict(sys.modules, {"jsonschema": None}):
+            code, run = self._run_dry_run(config_file)
+
+        assert code == 0
+        assert "Config schema check skipped: jsonschema is not installed" in caplog.text
+        run.assert_called_once()
+
+    def test_dry_run_skips_file_that_fc_export_ignores(self, tmp_path, caplog):
+        config_file = tmp_path / "bad.YML"
+        config_file.write_text("exports: []\n")
+
+        code, _ = self._run_dry_run(config_file)
+
+        assert code == 0
+        assert "Config schema check skipped" in caplog.text
+        assert "schema error" not in caplog.text
+
+    def test_dry_run_validates_freecad_tools_config_env(self, tmp_path, monkeypatch, caplog):
+        config_file = tmp_path / "env.yml"
+        config_file.write_text("exports: []\n")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("FREECAD_TOOLS_CONFIG", str(config_file))
+        monkeypatch.delenv("FREECAD_TOOLS_PROJECT_ROOT", raising=False)
+        caplog.set_level(logging.INFO)
+
+        with (
+            patch.object(sys, "argv", ["export.py", "--dry-run"]),
+            patch("export.subprocess.run", return_value=MagicMock(returncode=0)),
+            pytest.raises(SystemExit) as exc,
+        ):
+            export_cli.main()
+
+        assert exc.value.code == 1
+        assert f"Config schema check: {config_file}" in caplog.text
+        assert "'exports'" in caplog.text

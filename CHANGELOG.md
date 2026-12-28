@@ -14,6 +14,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   also validates the config against it and reports errors with their location (`export[0].body_source: ...`).
   Adds the `jsonschema` runtime dependency. README explains how to reference the schema from editors.
 
+### Changed
+
+- `--dry-run` now fails on unknown top-level config keys (`x-` extension keys are allowed) and on the removed
+  `macros.generate_variant_configs.param1_name`/`param1_values` keys, which generate nothing since v0.6.0.
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

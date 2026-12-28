@@ -55,7 +55,8 @@ def validate_config_schema(config_path):
     errors = []
     for error in jsonschema.Draft202012Validator(schema).iter_errors(config):
         location = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path).lstrip(".")
-        errors.append(f"{location or '<root>'}: {error.message}")
+        hint = error.schema.get("errorMessage") if isinstance(error.schema, dict) else None
+        errors.append(f"{location or '<root>'}: {error.message}" + (f" ({hint})" if hint else ""))
     return sorted(errors)
 
 
@@ -220,7 +221,19 @@ def main():
         if args.output_root:
             fc_args.extend(["--output-root", args.output_root])
 
-        schema_errors = validate_config_schema(CONFIG_FILE) if CONFIG_FILE else []
+        # Validate the file fc_export.py will load: CONFIG_FILE, else FREECAD_TOOLS_CONFIG; it ignores non-.yml/.yaml.
+        schema_target = CONFIG_FILE or os.environ.get("FREECAD_TOOLS_CONFIG")
+        schema_errors = []
+        if not schema_target or not str(schema_target).endswith((".yml", ".yaml")):
+            logger.warning(f"Config schema check skipped: no .yml/.yaml config file to validate ({schema_target})")
+        else:
+            try:
+                schema_errors = validate_config_schema(schema_target)
+                logger.info(f"Config schema check: {schema_target}")
+            except ImportError:
+                logger.warning(
+                    "Config schema check skipped: jsonschema is not installed (run 'uv sync' or 'pip install jsonschema')"
+                )
         for error in schema_errors:
             logger.error(f"Config schema error: {error}")
 
