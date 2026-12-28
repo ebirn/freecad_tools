@@ -621,5 +621,63 @@ class TestSlicerIntegration:
         assert (output_dir / output_name).exists()
 
 
+class TestMissingBodyIntegration:
+    """A wrong body name fails the export and the dry run with real FreeCAD (#62)."""
+
+    def _export(self, example_fcstd_file, bodies, output):
+        import FreeCAD
+
+        doc = FreeCAD.open(str(example_fcstd_file))
+        try:
+            return fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="plate")
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_export_with_correct_names_writes_3mf(self, example_fcstd_file, tmp_path):
+        output = tmp_path / "plate.3mf"
+        assert self._export(example_fcstd_file, ["Body", "Sphere"], output) is True
+        assert output.exists()
+
+    @skip_if_no_freecad
+    def test_export_with_wrong_name_fails_without_3mf(self, example_fcstd_file, tmp_path):
+        output = tmp_path / "plate.3mf"
+        with patch("fc_export.logger.error") as mock_error:
+            assert self._export(example_fcstd_file, ["Body", "Typo"], output) is False
+        assert not output.exists()
+        text = "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+        assert "Typo" in text and "example.FCStd" in text
+
+    def _dry_run(self, exports):
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_exit, "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+    @skip_if_no_freecad
+    def test_dry_run_correct_names_passes(self, example_fcstd_file):
+        exports = [{"name": "ok", "source": str(example_fcstd_file), "bodies": ["Body", "Sphere"]}]
+        mock_exit, text = self._dry_run(exports)
+        mock_exit.assert_called_once_with(0)
+        assert text == ""
+
+    @skip_if_no_freecad
+    def test_dry_run_wrong_names_fails(self, example_fcstd_file):
+        exports = [
+            {"name": "one", "source": str(example_fcstd_file), "bodies": ["Body", "TypoOne"]},
+            {"name": "two", "source": str(example_fcstd_file), "bodies": ["TypoTwo"]},
+        ]
+        mock_exit, text = self._dry_run(exports)
+        mock_exit.assert_called_once_with(1)
+        assert "TypoOne" in text and "TypoTwo" in text
+        assert "Cube (Body)" in text  # available bodies listed
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

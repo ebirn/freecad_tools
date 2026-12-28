@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- A body in `bodies` that does not exist, has no shape or cannot be exported is now an error: the export exits
+  non-zero, names the item, source file and body, and writes no 3MF file. Before, the body was skipped with a
+  warning. A config with a stale body name that exported before now fails. `--dry-run` now opens each source
+  document, checks every configured name (`bodies`, `screenshots.bodies`, `techdraw.pages`, `bom.assembly`,
+  `bom.spreadsheet_name`), reports all missing names with the available bodies, and exits non-zero (#62).
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

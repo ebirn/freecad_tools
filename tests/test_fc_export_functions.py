@@ -1714,5 +1714,186 @@ class TestPythonPassEnvForwarding:
         assert result == "/usr/bin/freecadcmd"
 
 
+class _StubObj:
+    """Minimal FreeCAD object stand-in for body resolution tests."""
+
+    def __init__(self, name, label=None, shape=True, type_id="PartDesign::Body"):
+        self.Name = name
+        self.Label = label or name
+        self.TypeId = type_id
+        if shape:
+            self.Shape = MagicMock()
+            self.Shape.BoundBox.XLength = 10.0
+            self.Shape.BoundBox.YLength = 10.0
+            self.Shape.BoundBox.ZLength = 10.0
+        else:
+            self.Shape = None
+
+
+class _StubDoc:
+    """Minimal FreeCAD document stand-in with Name lookup and an object list."""
+
+    def __init__(self, objects, file_name="/project/part.FCStd"):
+        self.Objects = objects
+        self.FileName = file_name
+        self.Name = "Doc"
+
+    def getObject(self, name):  # noqa: N802 - mirrors the FreeCAD API
+        return next((obj for obj in self.Objects if obj.Name == name), None)
+
+
+def _error_text(mock_error):
+    return "\n".join(str(call.args[0]) for call in mock_error.call_args_list)
+
+
+class TestMissingBodiesFailExport:
+    """A configured body that cannot be exported must fail the export (#62)."""
+
+    def _export(self, doc, bodies, tmp_path):
+        output = tmp_path / "plate.3mf"
+        with (
+            patch("fc_export.subprocess.run") as mock_run,
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            ok = fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="plate")
+        return ok, mock_run, mock_error, output
+
+    def test_unknown_body_fails_and_writes_no_3mf(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        ok, mock_run, mock_error, output = self._export(doc, ["Good", "Typo"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert not output.exists()
+        text = _error_text(mock_error)
+        assert "Typo" in text
+        assert "plate" in text
+        assert "/project/part.FCStd" in text
+        assert "Good" in text  # available bodies are listed
+
+    def test_body_without_shape_fails(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good"), _StubObj("Empty", shape=False)])
+
+        ok, mock_run, mock_error, _ = self._export(doc, ["Good", "Empty"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert "Empty" in _error_text(mock_error)
+
+    def test_failed_stl_export_fails(self, tmp_path):
+        good = _StubObj("Body", "Good")
+        broken = _StubObj("Broken")
+        broken.Shape.tessellate.side_effect = RuntimeError("tessellation failed")
+        doc = _StubDoc([good, broken])
+
+        ok, mock_run, mock_error, _ = self._export(doc, ["Good", "Broken"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        text = _error_text(mock_error)
+        assert "Broken" in text
+        assert "plate" in text
+
+    def test_export_without_template_fails_for_unknown_body(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        with patch("fc_export.logger.error") as mock_error:
+            ok = fc_export.export_bodies(doc, ["Good", "Typo"], str(tmp_path / "plate.3mf"), export_name="plate")
+
+        assert ok is False
+        assert "Typo" in _error_text(mock_error)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_export_without_template_resolves_label(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        ok = fc_export.export_bodies(doc, ["Good"], str(tmp_path / "plate.3mf"), export_name="plate")
+
+        assert ok is True
+
+
+class TestDryRunChecksNames:
+    """--dry-run opens each source and checks every configured name (#62)."""
+
+    def _run_dry(self, exports, docs):
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.FreeCAD.open", side_effect=docs),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_exit, mock_error
+
+    def _source(self, tmp_path, name):
+        path = tmp_path / name
+        path.write_text("stub", encoding="utf-8")
+        return str(path)
+
+    def test_reports_wrong_names_of_all_items(self, tmp_path):
+        src_a = self._source(tmp_path, "a.FCStd")
+        src_b = self._source(tmp_path, "b.FCStd")
+        exports = [
+            {"name": "one", "source": src_a, "bodies": ["Good", "TypoOne"]},
+            {"name": "two", "source": src_b, "bodies": [{"body": "TypoTwo", "position": [1, 2, 3]}]},
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good")], src_a), _StubDoc([_StubObj("Body", "Good")], src_b)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "TypoOne" in text and "one" in text
+        assert "TypoTwo" in text and "two" in text
+        assert "Good" in text  # available bodies listed
+
+    def test_checks_screenshot_techdraw_and_bom_names(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "screenshot_source": "config",
+                "screenshots": {"bodies": ["ShotTypo"]},
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["PageTypo"]},
+                "bom": {"source": "spreadsheet", "spreadsheet_name": "SheetTypo", "assembly": "AsmTypo"},
+            }
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good")], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        for name in ("ShotTypo", "PageTypo", "SheetTypo", "AsmTypo"):
+            assert name in text
+
+    def test_correct_config_passes_and_writes_nothing(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good", "Body"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["Page"]},
+            }
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good"), _StubObj("Page", shape=False, type_id="TechDraw::DrawPage")], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(0)
+        mock_error.assert_not_called()
+        assert [p.name for p in tmp_path.iterdir()] == ["a.FCStd"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

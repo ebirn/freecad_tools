@@ -1367,6 +1367,37 @@ def resolve_object_identifier(doc, identifier):
     return None, None, None
 
 
+def find_unresolved_names(doc, names, need_shape=False):
+    """Return a problem string for each name that does not resolve in doc (or has no shape)."""
+    problems = []
+    for name in names:
+        obj, _, _ = resolve_object_identifier(doc, name)
+        if obj is None:
+            problems.append(f"'{name}' not found")
+        elif need_shape and not (hasattr(obj, "Shape") and obj.Shape):
+            problems.append(f"'{name}' has no shape")
+    return problems
+
+
+def list_available_bodies(doc):
+    """List 'Label (Name)' of the body-like objects in doc, for error messages."""
+    return [
+        f"{obj.Label} ({obj.Name})"
+        for obj in doc.Objects
+        if str(getattr(obj, "TypeId", "")) == "PartDesign::Body" or str(getattr(obj, "TypeId", "")).startswith("Part::")
+    ]
+
+
+def report_missing_bodies(doc, body_ids, export_name):
+    """Log an error for every body that cannot be exported. Returns True when all bodies are usable."""
+    problems = find_unresolved_names(doc, body_ids, need_shape=True)
+    for problem in problems:
+        logger.error(f"Export item '{export_name}': body {problem} in '{doc.FileName}'")
+    if problems:
+        logger.error(f"Available bodies: {', '.join(list_available_bodies(doc)) or '(none)'}")
+    return not problems
+
+
 def find_exportable_bodies(doc):
     """
     Find all bodies in a FreeCAD document that have ExportTo3MF property set to True.
@@ -1897,57 +1928,77 @@ def load_config():
     return result
 
 
-def export_bodies(doc, bodies, output_path):
+def check_item_names(item):
+    """Open the item's source document and return a problem string for each configured name that is missing."""
+    export_name = item.get("name", "export")
+    source = item["source"]
+    doc = FreeCAD.open(source)
+    try:
+        bodies = body_specs_to_identifiers(item.get("bodies", []))
+        problems = [f"body {p}" for p in find_unresolved_names(doc, bodies, need_shape=True)]
+        if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG:
+            shots = (item.get("screenshots") or {}).get("bodies", [])
+            problems += [f"screenshots.bodies {p}" for p in find_unresolved_names(doc, shots)]
+        problems += [f"techdraw.pages {p}" for p in find_unresolved_names(doc, resolve_techdraw_pages(item))]
+        bom_config = item.get("bom") or []
+        for bom in [bom_config] if isinstance(bom_config, dict) else bom_config:
+            if bom.get("assembly"):
+                problems += [f"bom.assembly {p}" for p in find_unresolved_names(doc, [bom["assembly"]])]
+            if bom.get("source") == "spreadsheet":
+                sheet = bom.get("spreadsheet_name", "BOM")
+                problems += [f"bom.spreadsheet_name {p}" for p in find_unresolved_names(doc, [sheet])]
+        problems = [f"Export item '{export_name}': {p} in '{source}'" for p in problems]
+        if problems:
+            available = ", ".join(list_available_bodies(doc)) or "(none)"
+            problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+        return problems
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
+def export_bodies(doc, bodies, output_path, export_name=""):
     logger.debug(f"Available objects in document: {[obj.Name for obj in doc.Objects]}")
+    body_ids = body_specs_to_identifiers(bodies)
+    if not body_ids:
+        logger.error(f"No objects exported from '{output_path}'.")
+        return False
+    if not report_missing_bodies(doc, body_ids, export_name):
+        return False
     output_dir = os.path.dirname(output_path)
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
-    exported_any = False
-    for body_name in bodies:
-        obj = doc.getObject(body_name)
-        if obj is None:
-            logger.warning(f"Object '{body_name}' not found in document. Skipping.")
-            continue
-        if hasattr(obj, "Shape") and obj.Shape:
-            # Get the label (user-friendly name) of the body
-            body_label = obj.Label if hasattr(obj, "Label") else body_name
-            logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
-            try:
-                # Calculate tessellation tolerance based on object size
-                # For small parts, we need finer tolerance for better quality
-                bbox = obj.Shape.BoundBox
-                max_dimension = max(bbox.XLength, bbox.YLength, bbox.ZLength)
-                # Use 0.1% of the largest dimension as tolerance (minimum 0.001mm)
-                tessellation_tolerance = max(0.001, max_dimension * 0.001)
-                logger.debug(
-                    f"Object size: {max_dimension:.2f}mm, using tessellation tolerance: {tessellation_tolerance:.4f}mm"
-                )
+    for body_id in body_ids:
+        obj, body_name, body_label = resolve_object_identifier(doc, body_id)
+        logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
+        try:
+            # Calculate tessellation tolerance based on object size
+            # For small parts, we need finer tolerance for better quality
+            bbox = obj.Shape.BoundBox
+            max_dimension = max(bbox.XLength, bbox.YLength, bbox.ZLength)
+            # Use 0.1% of the largest dimension as tolerance (minimum 0.001mm)
+            tessellation_tolerance = max(0.001, max_dimension * 0.001)
+            logger.debug(
+                f"Object size: {max_dimension:.2f}mm, using tessellation tolerance: {tessellation_tolerance:.4f}mm"
+            )
 
-                # Generate filename with body label
-                output_base = str(output_path)
-                if output_base.endswith((".stl", ".3mf")):
-                    output_base = output_base.rsplit(".", 1)[0]
-                # Sanitize label for filename
-                safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in body_label)
-                output_file = f"{output_base}-{safe_label}.stl"
+            # Generate filename with body label
+            output_base = str(output_path)
+            if output_base.endswith((".stl", ".3mf")):
+                output_base = output_base.rsplit(".", 1)[0]
+            # Sanitize label for filename
+            safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in body_label)
+            output_file = f"{output_base}-{safe_label}.stl"
 
-                logger.debug(
-                    f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm"
-                )
-                mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
-                logger.info(f"Mesh created with {len(mesh.Facets)} facets")
+            logger.debug(f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm")
+            mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+            logger.info(f"Mesh created with {len(mesh.Facets)} facets")
 
-                # Write mesh to file
-                mesh.write(output_file)
-                logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
-                exported_any = True
-            except Exception as e:
-                logger.error(f"Failed to export '{body_name}': {e}")
-        else:
-            logger.warning(f"Object '{body_name}' has no Shape. Skipping.")
-    if not exported_any:
-        logger.error(f"No objects exported from '{output_path}'.")
-        return False
+            # Write mesh to file
+            mesh.write(output_file)
+            logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
+        except Exception as e:
+            logger.error(f"Export item '{export_name}': failed to export body '{body_id}' from '{doc.FileName}': {e}")
+            return False
     return True
 
 
@@ -2021,6 +2072,8 @@ def export_bodies_to_3mf_with_template(
         # Parse body specifications (can include transforms)
         parsed_bodies = parse_body_specs(bodies)
         logger.debug(f"Parsed {len(parsed_bodies)} body specifications")
+        if not report_missing_bodies(doc, [body_id for body_id, _, _ in parsed_bodies], export_name):
+            return False
 
         # Export bodies to STL files
         stl_files = []
@@ -2028,16 +2081,8 @@ def export_bodies_to_3mf_with_template(
         body_count = {}  # Track duplicate body exports
 
         for body_id, rotation, position in parsed_bodies:
-            # Resolve object by Name or Label
+            # Resolve object by Name or Label (all bodies were checked above)
             obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
-
-            if obj is None:
-                logger.warning(f"Object '{body_id}' not found. Skipping.")
-                continue
-
-            if not (hasattr(obj, "Shape") and obj.Shape):
-                logger.warning(f"Object '{obj_name}' has no Shape. Skipping.")
-                continue
 
             try:
                 # Calculate tessellation tolerance based on object size
@@ -2084,7 +2129,10 @@ def export_bodies_to_3mf_with_template(
                 logger.debug(f"Body '{obj_label}': rotation={rotation}, position={position}")
 
             except Exception as e:
-                logger.error(f"Failed to create STL for '{obj_name}': {e}")
+                logger.error(
+                    f"Export item '{export_name}': failed to create STL for body '{body_id}' from '{doc.FileName}': {e}"
+                )
+                return False
 
         if not stl_files:
             logger.error("No valid bodies to export to 3MF")
@@ -2964,6 +3012,7 @@ def main():
                 sys.exit(0)
 
             logger.info(f"Found {len(exports)} export(s) in config:")
+            problems = []
             for i, item in enumerate(exports):
                 source = item.get("source")
                 output = item.get("output")
@@ -2972,17 +3021,18 @@ def main():
 
                 logger.info(f"  Export #{i}: {export_name}")
                 logger.info(f"    Source: {source}")
-                if source and not os.path.exists(source):
-                    logger.error(f"    ERROR: Source file does not exist: {source}")
-                    sys.exit(1)
                 logger.info(f"    Output: {output or f'prints/{export_name}.3mf (default)'}")
                 logger.info(f"    Bodies: {bodies if bodies else '(all)'}")
+                if not source or not os.path.exists(source):
+                    problems.append(f"Export item '{export_name}': source file does not exist: {source}")
+                    continue
+                problems.extend(check_item_names(item))
 
-                # Validate bodies if specified
-                if bodies:
-                    for body in bodies:
-                        logger.info(f"      - {body}")
-
+            if problems:
+                for problem in problems:
+                    logger.error(problem)
+                logger.error("Config validation failed. Fix the names above and run again.")
+                sys.exit(1)
             logger.info("\nConfig validation passed. Run without --dry-run to perform export.")
             sys.exit(0)
 
@@ -3131,7 +3181,7 @@ def main():
                     else:
                         # Fallback to STL export if no template available
                         log_warning_msg("No template - exporting without template")
-                        success = export_bodies(doc, bodies, output)
+                        success = export_bodies(doc, bodies, output, export_name)
                 else:
                     log_action("Exporting full document")
                     success = export_full_doc(doc, output)
