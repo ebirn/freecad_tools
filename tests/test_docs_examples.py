@@ -9,7 +9,9 @@
 """
 
 import re
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -29,7 +31,9 @@ LEVELS = {"none": 0, "read": 1, "write": 2}
 
 
 def _yaml_blocks(text):
-    return re.findall(r"^```ya?ml\n(.*?)^```", text, flags=re.S | re.M)
+    """YAML code blocks, also those indented inside list items (dedented)."""
+    blocks = re.findall(r"^( *)```ya?ml\n(.*?)^\1```", text, flags=re.S | re.M)
+    return [textwrap.dedent(body) for _, body in blocks]
 
 
 def _readme_export_configs():
@@ -39,6 +43,16 @@ def _readme_export_configs():
         if isinstance(data, dict) and "export" in data:
             configs.append(data)
     return configs
+
+
+def _git_tags():
+    """Tags of this repository; empty in a shallow CI clone (actions/checkout default)."""
+    out = subprocess.run(["git", "tag"], cwd=ROOT, capture_output=True, text=True, check=False).stdout
+    return set(out.split())
+
+
+# No image was built for v0.6.0 (the build tagged it as main, fixed later by #53).
+TAGS_WITHOUT_IMAGE = {"v0.6.0"}
 
 
 def _validate_item(item):
@@ -86,6 +100,9 @@ def _caller_files():
 
 def test_readme_has_export_examples():
     assert len(_readme_export_configs()) >= 10
+    fences_with_export = [b for b in _yaml_blocks(README) if re.search(r"^\s*export:", b, flags=re.M)]
+    raw_fences_with_export = re.findall(r"^\s*```ya?ml\n(?:(?!^\s*```).)*?^\s*export:", README, flags=re.S | re.M)
+    assert len(_readme_export_configs()) >= len(fences_with_export) >= len(raw_fences_with_export)
 
 
 @pytest.mark.parametrize("index", range(len(_readme_export_configs())))
@@ -101,8 +118,12 @@ def test_examples_config_validates():
 
 
 def test_readme_documents_gui_source_keys():
-    for key in ("techdraw_source", "screenshot_source"):
-        assert re.search(rf"^\|\s*`{key}`\s*\|", README, flags=re.M), f"no reference row for {key}"
+    for key, options in (
+        ("techdraw_source", fc_export.TECHDRAW_SOURCE_OPTIONS),
+        ("screenshot_source", fc_export.SCREENSHOT_SOURCE_OPTIONS),
+    ):
+        values = re.findall(rf"^\|\s*`{key}`\s*\|\s*`(\w+)`\s*\|", README, flags=re.M)
+        assert sorted(values) == sorted(options), f"{key} table values {values} != {options}"
 
 
 # --- file and command references ------------------------------------------
@@ -116,6 +137,10 @@ def test_referenced_workflow_files_exist(doc_name):
     assert names
     missing = sorted(n for n in names if not (WORKFLOWS_DIR / n).exists())
     assert not missing, f"{doc_name} names missing workflow files: {missing}"
+    # Bare `name.yml`: a workflow, a caller example, an example file, or a config discovery name
+    known = {Path(c).name for c in fc_export.get_config_candidates()}
+    for bare in set(re.findall(r"`([\w-]+\.ya?ml)`", text)) - known:
+        assert any((d / bare).exists() for d in (WORKFLOWS_DIR, CALLERS_DIR, ROOT / "examples")), bare
 
 
 def test_referenced_example_files_exist():
@@ -130,22 +155,46 @@ def test_readme_job_names_exist():
         jobs |= set(_load_workflow(WORKFLOWS_DIR / name)["jobs"])
     for stale in ("publish-nightly-release", "publish-tagged-release"):
         assert stale not in README
-    for job in re.findall(r"^\s*- `([\w-]+)(?: / [\w-]+)?`$", README, flags=re.M):
-        assert job in jobs, f"README names unknown job {job}"
+    for first, second in re.findall(r"^\s*- `([\w-]+)(?: / ([\w-]+))?`$", README, flags=re.M):
+        for job in filter(None, (first, second)):
+            assert job in jobs, f"README names unknown job {job}"
 
 
 def test_no_invalid_pre_commit_install_option():
-    for doc in (README, AGENTS):
+    example = (ROOT / "examples" / "pre-commit-config.yaml.example").read_text(encoding="utf-8")
+    for doc in (README, AGENTS, example):
         assert not re.search(r"pre-commit install[^\n]*--hook-stage", doc)
+    assert "pre-commit install --hook-type pre-push" in example
+
+
+def test_pre_commit_run_gets_no_extra_args():
+    # pre-commit 4.x rejects `pre-commit run <hook> ... -- <args>` ("unrecognized arguments")
+    for doc in (README, AGENTS):
+        assert not re.search(r"pre-commit run[^\n]* -- ", doc)
 
 
 def test_readme_image_tags_match_build_workflow():
     # build-container-image.yml tags: <variant>-<sha|ref> and latest / freecad-latest
     tags = set(re.findall(r"ghcr\.io/ebirn/freecad_tools:([\w.<>-]+)", README))
     tags |= set(re.findall(r"`((?:slim|tools|freecad)-[\w.<>-]+)`", README))
+    tags |= set(re.findall(r"`((?:slim|tools|freecad)?-?latest)`", README))
+    # Same prefix, but not image tags: hook ids, console scripts, the artifact name
+    not_tags = {h["id"] for h in yaml.safe_load((ROOT / ".pre-commit-hooks.yaml").read_text(encoding="utf-8"))}
+    not_tags |= set(re.findall(r"^([\w-]+) = ", (ROOT / "pyproject.toml").read_text(encoding="utf-8"), flags=re.M))
+    not_tags.add("freecad-tools-artifacts")
+    tags -= not_tags
     assert tags
-    bad = sorted(t for t in tags if not re.fullmatch(r"latest|freecad-latest|(tools|freecad)-[\w.<>-]+", t))
+    concrete = {t for t in tags if "<" not in t and "X.Y.Z" not in t}  # placeholders
+    scheme = r"latest|freecad-latest|(?:tools|freecad)-(?:main|v\d+\.\d+\.\d+|[0-9a-f]{7})"
+    bad = sorted(t for t in concrete if not re.fullmatch(scheme, t))
     assert not bad, f"README names image tags the build does not create: {bad}"
+    git_tags = _git_tags()
+    for tag in concrete:
+        version = re.fullmatch(r"(?:tools|freecad)-(v\d+\.\d+\.\d+)", tag)
+        if version:
+            assert version.group(1) not in TAGS_WITHOUT_IMAGE, f"no image exists for {tag}"
+            if git_tags:
+                assert version.group(1) in git_tags, f"{tag}: no such git tag"
 
 
 def test_pre_commit_example_rev_is_a_release_tag():
@@ -154,9 +203,33 @@ def test_pre_commit_example_rev_is_a_release_tag():
     assert re.fullmatch(r"v\d+\.\d+\.\d+", rev), rev
     # v0.5.0 and older do not discover .freecad_tools/config.yml
     assert tuple(int(p) for p in rev[1:].split(".")) >= (0, 6, 0), rev
+    git_tags = _git_tags()
+    if not git_tags:
+        pytest.skip("no git tags in this clone (shallow checkout)")
+    assert rev in git_tags, f"rev {rev} is not a git tag"
 
 
 # --- caller workflows ------------------------------------------------------
+
+INPUT_TYPES = {"boolean": bool, "string": str, "number": (int, float)}
+# Fixed values the issue (#63) specifies per caller
+CALLER_SPEC = {
+    "nightly.yml": {"with": {"is_rolling_release": True}},
+    "tag.yml": {"with": {"is_rolling_release": False}},
+    "ci.yml": {"with": {"dry_run": True}},
+}
+
+
+def test_caller_triggers():
+    nightly = _load_workflow(CALLERS_DIR / "nightly.yml")["on"]
+    assert nightly["schedule"] and "workflow_dispatch" in nightly
+    tag = _load_workflow(CALLERS_DIR / "tag.yml")["on"]
+    assert tag["push"]["tags"] == ["v*"] and set(tag["push"]) == {"tags"}
+    assert tag["workflow_dispatch"]["inputs"]["release_tag"]["type"] == "string"
+    tag_with = _load_workflow(CALLERS_DIR / "tag.yml")["jobs"]["publish"]["with"]
+    assert tag_with["release_tag"] == "${{ inputs.release_tag }}"
+    ci = _load_workflow(CALLERS_DIR / "ci.yml")["on"]
+    assert "pull_request" in ci and "push" in ci
 
 
 def test_caller_examples_exist():
@@ -179,6 +252,13 @@ def test_caller_uses_existing_inputs_and_permissions(path):
         inputs = _call_inputs(name)
         unknown = sorted(set(job.get("with") or {}) - set(inputs))
         assert not unknown, f"{path.name}: unknown inputs for {name}: {unknown}"
+        for key, value in (job.get("with") or {}).items():
+            expected_type = INPUT_TYPES[inputs[key]["type"]]
+            assert isinstance(value, expected_type) and not (expected_type is str and isinstance(value, bool)), (
+                f"{path.name}: {key}={value!r} is not a {inputs[key]['type']}"
+            )
+        for key, value in CALLER_SPEC[path.name]["with"].items():
+            assert (job.get("with") or {}).get(key) is value, f"{path.name}: {key} must be {value}"
         missing = sorted(k for k, v in inputs.items() if v.get("required") and k not in (job.get("with") or {}))
         assert not missing, f"{path.name}: required inputs missing: {missing}"
         granted = job.get("permissions", top_permissions)

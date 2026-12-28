@@ -268,6 +268,8 @@ jobs:
       # other inputs as in examples/workflows/nightly.yml
 ```
 
+`examples/workflows/ci.yml` needs the same two changes: `@vX.Y.Z` and `container_image`.
+
 To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
 An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
@@ -1089,7 +1091,14 @@ export:
 
 ### 1. Automatic Exports with Git Hooks
 
-Setup automatic exports when you push to git:
+Setup automatic exports when you push to git.
+
+Requirements for the hook (`language: script`: it runs `hooks/freecad-export` with the `python3` on your `PATH`,
+not in a pre-commit environment):
+
+- FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
+- PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
+- For TechDraw PDFs also `reportlab` and `pypdf` for that `python3`.
 
 ```bash
 cd MyProject
@@ -1122,10 +1131,12 @@ export name:
     freecad-export --config .freecad_tools/config.yml --name {{name}}
 ```
 
-If your `pre-commit` version forwards extra hook args reliably, this form is also supported:
+`pre-commit run` accepts no extra arguments for a hook. To pass fixed arguments, set `args:` for the
+hook in `.pre-commit-config.yaml`; the hook forwards them to the exporter:
 
-```bash
-pre-commit run freecad-export-manual --hook-stage manual -- --config .freecad_tools/config.yml --name Moxon_OE1EBG_round
+```yaml
+      - id: freecad-export-manual
+        args: [--config, .freecad_tools/config.yml, --name, Moxon_OE1EBG_round]
 ```
 
 ### 2. Multiple Copies with Different Orientations
