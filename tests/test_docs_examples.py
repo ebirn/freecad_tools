@@ -149,6 +149,17 @@ def test_referenced_example_files_exist():
             assert (ROOT / rel).exists(), f"missing file referenced in docs: {rel}"
 
 
+def test_only_allowed_markdown_files():
+    assert not (ROOT / "CLAUDE.md").exists()
+    result = subprocess.run(["git", "ls-files", "*.md"], cwd=ROOT, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        pytest.skip("not a git checkout")
+    docs = {"README.md", "AGENTS.md", "TODO.md", "CHANGELOG.md"}
+    # Markdown that is not documentation (see AGENTS.md "Documentation rules")
+    data = {"examples/INSTRUCTIONS.md", ".claude/skills/setup-mcp-servers/SKILL.md"}
+    assert set(result.stdout.split()) == docs | data
+
+
 def test_readme_job_names_exist():
     jobs = set()
     for name in REUSABLE:

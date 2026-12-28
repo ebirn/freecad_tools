@@ -48,6 +48,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   warning. A config with a stale body name that exported before now fails. `--dry-run` now opens each source
   document, checks every configured name (`bodies`, `screenshots.bodies`, `techdraw.pages`, `bom.assembly`,
   `bom.spreadsheet_name`), reports all missing names with the available bodies, and exits non-zero (#62).
+- `AGENTS.md` is now the only document for coding agents: it takes over the content of `CLAUDE.md`, which is
+  removed, and is brought up to date with the current code, CI and merge rules.
 
 ### Fixed
 
