@@ -9,8 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - Optional `plate: {size: [x, y]}` on an export item: the export and `--dry-run` fail before the 3MF file is
   written if a part lies outside the bed in X/Y after rotation and position, or if two parts share volume.
-  All problems are reported in one run, with the part names and the distance over the edge or the shared
-  volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
+  All problems of an item, including missing bodies, are reported together (the dry run covers all items),
+  with the part names and the distance over the edge or the shared volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
   README now says correctly that `rotation` turns a body around the document origin with the fixed document
   axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
 
@@ -25,6 +25,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated: FreeCAD
+  gives the rotation angle in radians, and it was used as degrees (45° became 0.785°). It is now converted to
+  degrees (#64).
 - A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
   the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback.
   The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in

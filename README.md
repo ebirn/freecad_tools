@@ -548,7 +548,8 @@ export:
 
 **How rotation and position work**:
 
-The body is exported with the coordinates it has in the document. Then the transform is applied:
+The body is exported with the coordinates of its own shape: its `Shape` with the body's own Placement. The
+Placement of an `App::Part` container that holds the body is not applied. Then the transform is applied:
 
 1. `rotation` turns the body around the **document origin** (not around the part), using the fixed document
    axes.
@@ -592,7 +593,9 @@ export:
 - No two parts may share volume. Parts whose bounding boxes overlap but whose volumes do not (for example
   nested L-shaped parts) pass.
 - On a problem the export fails and writes no 3MF file. The error names the parts and gives the distance over
-  the edge or the shared volume. All problems are reported in one run. `--dry-run` makes the same checks.
+  the edge or the shared volume. All problems of an item (plate problems and missing bodies) are reported
+  together. A real export stops at the first item that fails; `--dry-run` makes the same checks and reports
+  the problems of all items.
 - The check also covers `body_source: properties` and repeated bodies (`ExportCount`).
 - Not checked: part height, parts above the bed, distance between parts, brim and skirt. Without `plate`,
   nothing is checked.

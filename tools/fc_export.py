@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -1526,7 +1527,7 @@ def get_body_export_properties(obj):
                 # FreeCAD.Rotation has .Axis (Vector) and .Angle (degrees)
                 try:
                     axis = rotation_obj.Axis
-                    angle_deg = rotation_obj.Angle
+                    angle_deg = math.degrees(rotation_obj.Angle)  # FreeCAD gives Rotation.Angle in radians
                     # Convert FreeCAD Vector to list
                     axis_list = [axis.x, axis.y, axis.z]
                     props["rotation"] = {
@@ -1541,7 +1542,7 @@ def get_body_export_properties(obj):
                 rotation_obj = obj.getPropertyByName("ExportRotation")
                 if rotation_obj is not None:
                     axis = rotation_obj.Axis
-                    angle_deg = rotation_obj.Angle
+                    angle_deg = math.degrees(rotation_obj.Angle)  # FreeCAD gives Rotation.Angle in radians
                     axis_list = [axis.x, axis.y, axis.z]
                     props["rotation"] = {
                         "axis": axis_list,
@@ -2031,14 +2032,36 @@ def plate_placement(rotation, position):
     return FreeCAD.Placement(FreeCAD.Vector(*(position or [0, 0, 0])), rot)
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def transform_value_problem(body_id, rotation, position):
+    """Return a config error if rotation or position holds a value that is not a number, else None."""
+    if isinstance(rotation, dict):
+        rotation_values = [*rotation.get("axis", []), rotation.get("angle")]
+    else:
+        rotation_values = list(rotation or [])
+    if not all(_is_number(v) for v in rotation_values):
+        return f"body '{body_id}': rotation values must be numbers, got {rotation!r}"
+    if not all(_is_number(v) for v in position or []):
+        return f"body '{body_id}': position values must be numbers, got {position!r}"
+    return None
+
+
+def format_volume(volume):
+    """Show small volumes with significant digits, so a value above the threshold never prints as 0.00."""
+    return f"{volume:.2f}" if volume >= 0.01 else f"{volume:.3g}"
+
+
 def plate_part_shapes(doc, bodies):
     """Return [(part_name, shape)]: each body's shape moved like its build item in the 3MF file."""
     parts = []
     seen = {}
     for body_id, rotation, position in parse_body_specs(bodies):
         obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
-        if obj is None or not (hasattr(obj, "Shape") and obj.Shape):
-            continue  # reported by the body name check
+        if obj is None or not has_shape(obj) or transform_value_problem(body_id, rotation, position):
+            continue  # reported by the body name check or by check_plate
         seen[obj_name] = seen.get(obj_name, 0) + 1
         part = obj_label if seen[obj_name] == 1 else f"{obj_label} #{seen[obj_name]}"
         # The STL holds the shape in document coordinates; the 3MF transform is applied on top of that.
@@ -2065,8 +2088,8 @@ def bed_problems(part, bbox, size):
 
 def check_plate(doc, bodies, size):
     """Check that all parts lie on the bed and that no two parts share volume. Returns problem strings."""
+    problems = [p for spec in parse_body_specs(bodies) if (p := transform_value_problem(*spec))]
     parts = plate_part_shapes(doc, bodies)
-    problems = []
     for part, shape in parts:
         problems += bed_problems(part, shape.BoundBox, size)
     for i, (part_a, shape_a) in enumerate(parts):
@@ -2076,7 +2099,7 @@ def check_plate(doc, bodies, size):
                 continue
             volume = shape_a.common(shape_b).Volume
             if volume > 1e-3:
-                problems.append(f"parts '{part_a}' and '{part_b}' overlap: shared volume {volume:.2f} mm³")
+                problems.append(f"parts '{part_a}' and '{part_b}' overlap: shared volume {format_volume(volume)} mm³")
     return problems
 
 
@@ -2139,12 +2162,13 @@ def check_item_names(item):
         if problems:
             available = ", ".join(list_available_bodies(doc)) or "(none)"
             problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
-        elif item.get("plate"):
+        if item.get("plate"):
+            # check_plate skips bodies that do not resolve; those are reported above.
             if item.get("_body_source") == BODY_SOURCE_PROPERTIES:
                 plate_bodies = bodies_from_properties(doc)
             else:
                 plate_bodies = item.get("bodies", [])
-            problems = [
+            problems += [
                 f"Export item '{export_name}': {p}" for p in check_plate(doc, plate_bodies, item["plate"]["size"])
             ]
         return problems
@@ -3345,10 +3369,13 @@ def main():
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
                 export_start = time.time()
                 if bodies and item.get("plate"):
+                    # Report missing bodies and plate problems of this item together before the exit.
+                    bodies_ok = report_missing_bodies(doc, body_specs_to_identifiers(bodies), export_name)
                     plate_problems = check_plate(doc, bodies, item["plate"]["size"])
                     for problem in plate_problems:
                         log_failure(f"Export item '{export_name}': {problem}")
-                    if plate_problems:
+                    if plate_problems or not bodies_ok:
+                        remove_stale_output(output)
                         FreeCAD.closeDocument(doc_name)
                         sys.exit(1)
                 if bodies:
