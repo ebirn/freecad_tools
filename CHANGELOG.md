@@ -5,8 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
+  CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
+  before the release changes. A rolling `nightly` run deletes the assets it did not upload.
+  Symlinks, absolute patterns and `..` patterns are rejected, so no file from outside the checkout is published.
+
 ### Changed
 
+- `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
+  created it as a normal release. GitHub no longer shows it as "Latest", so `/releases/latest` links in a
+  repository with only a nightly stop working.
 - A body in `bodies` that does not exist, has no shape or cannot be exported is now an error: the export exits
   non-zero, names the item, source file and body, writes no 3MF file and removes a 3MF of that item left from an
   earlier run. A body with a null (empty) shape counts as "no shape". Before, the body was skipped with a
@@ -16,13 +26,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- `reusable-publish-release.yml`: each rolling run moves the `nightly` tag to the commit it built, also when the
+  release exists. `dry_run: true` now succeeds: it validates the bundle paths and export config and publishes
+  nothing. The `release_tag` description no longer claims it sets the rolling tag.
+- `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
+  the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
+- Documentation works without another repository (#63): caller workflows `examples/workflows/ci.yml`, `nightly.yml`
+  and `tag.yml`; README input tables for both reusable workflows; pinning of workflow and `container_image`;
+  `techdraw_source` and `screenshot_source` reference; correct workflow, job and image tag names, pre-commit
+  install command and example path. `tests/test_docs_examples.py` keeps these correct.
 - A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
   the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback.
   The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in
   part (with empty bodies) is reported too. A file without read permission gives "cannot read (permission
   denied)" (#54).
-- `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
-  the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
 
 ## [v0.6.0] - 2026-06-02
 
