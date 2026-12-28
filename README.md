@@ -201,6 +201,24 @@ Notes:
 - `generated_paths` are optional generated directories/files included when present.
 - Checksums are generated from `bundle_paths` (every file inside a listed directory, sorted) and published in release notes.
 - `dry_run: true` validates `bundle_paths` and the export config only. It creates or changes no tag, release or asset.
+- `asset_paths` (optional) attaches files directly to the release, next to the two archives. It takes glob
+  patterns separated by spaces or newlines, relative to the repository root, for example
+  `asset_paths: prints/*.3mf docs/*.csv docs/*.pdf`. Patterns can match generated files (from `generated_paths`)
+  and committed files. A pattern without a matching file fails the job before the release changes.
+- Release assets have no folders, and GitHub replaces special characters in asset names (a space becomes `.`).
+  If two selected files, or a file and an archive, get the same asset name, the job fails before the release
+  changes and names both paths.
+- Selected files must be regular files inside the repository: a symlink, an absolute pattern or a pattern with a
+  `..` component fails the job. A file name that keeps no allowed character (for example only non-ASCII letters)
+  fails the job. Asset names are compared without case. `**` is not supported (it acts like `*`).
+- On the rolling `nightly` release with `asset_paths` set, the job deletes every asset that the run did not
+  upload, after all uploads succeeded. This also deletes assets added by hand. Versioned releases and all other
+  releases keep their assets.
+- If the upload fails, the tag and the release notes are already updated, and `--clobber` has already deleted
+  the old asset of each name it replaced. So an asset can be missing until the next successful run, which repairs
+  the release. Only the stale-asset cleanup is skipped completely.
+- A versioned release that you publish again with fewer files keeps its older assets, so its notes then list
+  fewer assets than the release holds.
 - For stable pipelines, pin reusable workflow usage to a tag or commit SHA instead of `@main`.
 
 ### Publishing Runbooks (Operator Guide)

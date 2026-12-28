@@ -4,14 +4,40 @@
 State file ($FAKE_GH_STATE): {"tags": {tag: sha}, "releases": {tag: {"prerelease": bool, "assets": [names]}}}
 Call log ($FAKE_GH_LOG): one JSON list of arguments per line.
 $FAKE_GH_FAIL: a command prefix (for example "release upload") that exits 1 without changing state.
+$FAKE_GH_DROP_UPLOAD: an asset name that `release upload` reports as uploaded but does not store.
+Like the real gh, a positional argument that starts with "-" is an unknown flag unless it follows "--".
 """
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 DEFAULT_BRANCH_SHA = "default-branch-head"
+VALUE_FLAGS = {"--json", "--jq", "--title", "--notes-file", "--target", "--repo", "--name", "--dir", "-X", "-f", "-F"}
+BOOL_FLAGS = {"--prerelease", "--clobber", "--yes"}
+
+
+def _positionals(args):
+    """Positional arguments after the subcommand; exits like gh on an unknown flag."""
+    result, rest = [], iter(args)
+    for arg in rest:
+        if arg == "--":
+            return result + list(rest)
+        if arg in VALUE_FLAGS:
+            next(rest)
+        elif arg not in BOOL_FLAGS:
+            if arg.startswith("-"):
+                print(f"unknown shorthand flag: {arg!r}", file=sys.stderr)
+                raise SystemExit(1)
+            result.append(arg)
+    return result
+
+
+def _stored_name(name):
+    """GitHub replaces special characters in asset names."""
+    return re.sub(r"\.+", ".", re.sub(r"[^A-Za-z0-9._-]+", ".", name))
 
 
 def _flag(args, name):
@@ -30,6 +56,7 @@ def main(args):
     state = json.loads(state_file.read_text())
     tags, releases = state["tags"], state["releases"]
     cmd = args[:2]
+    pos = _positionals(args[2:]) if cmd[0] == "release" else []
 
     if cmd == ["run", "download"]:
         return 0
@@ -49,26 +76,29 @@ def main(args):
     elif cmd[0] != "release":
         raise SystemExit(f"fake gh: unsupported call {args}")
     elif cmd[1] == "view":
-        tag = args[2]
+        tag = pos[0]
         if tag not in releases:
             print("release not found", file=sys.stderr)
             return 1
         if _flag(args, "--json") == "assets":
             print("\n".join(releases[tag]["assets"]))
     elif cmd[1] == "create":
-        tag = args[2]
+        tag = pos[0]
         tags.setdefault(tag, _flag(args, "--target") or DEFAULT_BRANCH_SHA)
         releases[tag] = {"prerelease": "--prerelease" in args, "assets": []}
     elif cmd[1] == "edit":
         if "--prerelease" in args:
-            releases[args[2]]["prerelease"] = True
+            releases[pos[0]]["prerelease"] = True
     elif cmd[1] == "upload":
-        assets = releases[args[2]]["assets"]
-        for name in (Path(a).name for a in args[3:] if not a.startswith("--")):
-            if name not in assets:
+        assets = releases[pos[0]]["assets"]
+        for name in (_stored_name(Path(a).name) for a in pos[1:]):
+            if name not in assets and name != os.environ.get("FAKE_GH_DROP_UPLOAD"):
                 assets.append(name)
     elif cmd[1] == "delete-asset":
-        releases[args[2]]["assets"].remove(args[3])
+        if len(pos) != 2:
+            print(f"accepts 2 arg(s), received {len(pos)}", file=sys.stderr)
+            return 1
+        releases[pos[0]]["assets"].remove(pos[1])
     else:
         raise SystemExit(f"fake gh: unsupported call {args}")
 

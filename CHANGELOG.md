@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
+  CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
+  before the release changes. A rolling `nightly` run deletes the assets it did not upload.
+  Symlinks, absolute patterns and `..` patterns are rejected, so no file from outside the checkout is published.
+
 ### Changed
 
 - `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
