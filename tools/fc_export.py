@@ -1083,7 +1083,8 @@ def build_shared_gui_job(item, export_name, source, project_root, resolved_bodie
         "techdraw": {
             "enabled": techdraw_enabled,
             "pages": resolve_techdraw_pages(item),
-            "temp_dir": os.path.join(project_root, "test_output", "_gui_pages", export_name),
+            # Removed in main() after the merge, so no page PDFs stay behind
+            "temp_dir": tempfile.mkdtemp(prefix=f"gui_pages_{export_name}_") if techdraw_enabled else None,
             "output_dir": techdraw_cfg.get("output_dir", "docs"),
         },
         "screenshots": {
@@ -1849,8 +1850,13 @@ def load_config():
         bom_cfg = item.get("bom")
         if isinstance(bom_cfg, dict):
             bom_list = [bom_cfg] if bom_cfg else []
+        elif isinstance(bom_cfg, list) and all(isinstance(b, dict) for b in bom_cfg):
+            bom_list = bom_cfg
+        elif not bom_cfg:
+            bom_list = []
         else:
-            bom_list = [b for b in bom_cfg or [] if isinstance(b, dict)]
+            logger.error(f"Export item '{export_name}': 'bom' must be a mapping or a list of mappings, got {bom_cfg!r}")
+            sys.exit(1)
         for bom in bom_list:
             if not bom.get("output"):
                 bom["output"] = f"docs/{export_name}_bom.csv"
@@ -1862,6 +1868,8 @@ def load_config():
         # Resolve nested paths in screenshots section
         if item.get("screenshots") is True:
             item["screenshots"] = {"enabled": True}
+            # The short form needs no screenshot_source; keep the runtime default so validation passes
+            item.setdefault("screenshot_source", SCREENSHOT_SOURCE_EXPORT)
         screenshot_cfg = item.get("screenshots")
         if screenshot_cfg and isinstance(screenshot_cfg, dict):
             if not screenshot_cfg.get("output_dir"):
@@ -2568,11 +2576,9 @@ def run_screenshot_generation(export_item, project_root):
         ]
 
         env = os.environ.copy()
-        # Keep YAML env vars for compatibility/fallback diagnostics.
-        if os.environ.get("FREECAD_TOOLS_CONFIG"):
-            env["FREECAD_TOOLS_CONFIG"] = os.environ["FREECAD_TOOLS_CONFIG"]
-        elif CONFIG_FILE:
-            env["FREECAD_TOOLS_CONFIG"] = str(CONFIG_FILE)
+        # body_screenshot prefers a YAML config over the JSON one and would re-resolve output_dir
+        # without output_root; drop it so the JSON with the paths from load_config() is used.
+        env.pop("FREECAD_TOOLS_CONFIG", None)
         if project_root:
             env["FREECAD_TOOLS_PROJECT_ROOT"] = str(project_root)
         if export_item.get("name"):
@@ -3270,6 +3276,8 @@ def main():
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
                 else:
                     log_warning_msg(f"TechDraw PDF merge failed for {name}")
+            if job["techdraw"].get("temp_dir"):
+                shutil.rmtree(job["techdraw"]["temp_dir"], ignore_errors=True)
 
     run_stats["total_seconds"] = time.time() - run_start
     log_section("Run Statistics")

@@ -15,11 +15,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   A failed formula gives an empty value and a warning. `nan` and `inf` quantities stay text. README documents
   the sheet layout.
 - Every item with `bom:` now writes its CSV; before, the BOM was only written when the item also had
-  `techdraw:`. `--screenshots-only` still writes no BOM.
-- `output_root` now applies to each entry of a `bom` list and to the default paths: `prints/<name>.3mf`,
-  `techdraw.output_dir` `docs`, `bom.output` `docs/<name>_bom.csv` and `screenshots.output_dir`
-  `prints/images`. Before, these resolved against the project root. Without an output root, files land where
-  they did before.
+  `techdraw:`. This includes `--gui-only` runs. `--screenshots-only` still writes no BOM. A `bom` that is not a
+  mapping or a list of mappings now stops the run with an error that names the item, before anything is written.
+- `output_root` now applies to each entry of a `bom` list, to screenshots (the GUI subprocess re-read the YAML
+  and ignored it) and to the default paths: `prints/<name>.3mf`, `techdraw.output_dir` `docs`, `bom.output`
+  `docs/<name>_bom.csv` and `screenshots.output_dir` `prints/images`.
+  **Behaviour change:** the default 3MF and the default screenshot folder were relative to the working
+  directory; the default TechDraw and BOM paths were relative to the project root. All defaults are now
+  relative to the output root, which is the project root when none is set. A run from another working
+  directory, for example `fc_export.py --config .freecad_tools/export.yml`, now writes to
+  `.freecad_tools/prints/`. With an output root, the default 3MF moves below it, so an `artifact_glob:
+  prints/**` in a calling workflow no longer matches it.
+- `--gui-session run` writes the TechDraw page PDFs to a temporary folder and removes it after the merge; before,
+  they stayed in `test_output/_gui_pages/<name>/` below the project root. `screenshots: true` no longer
+  crashes `--gui-session run`.
 
 ## [v0.6.0] - 2026-06-02
 
