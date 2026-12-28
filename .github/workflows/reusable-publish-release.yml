@@ -269,10 +269,16 @@ jobs:
           done
 
           # Release assets have no folders: stage each selected file under the name GitHub stores.
-          # GitHub renames special characters, so use only characters it keeps as they are.
+          # GitHub renames special characters, so use only characters it keeps as they are; no leading
+          # dash, so gh never reads the name as a flag.
           # Plain arrays, no associative ones: macOS runners have bash 3.2.
-          asset_names=("${bundle_base}.tar.gz" "${bundle_base}.zip")
+          asset_name() {
+            printf '%s' "$1" | LC_ALL=C sed -E 's/[^A-Za-z0-9._-]+/./g; s/\.+/./g; s/^[.-]+//; s/\.+$//'
+          }
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          asset_names=("$(asset_name "${bundle_base}.tar.gz")" "$(asset_name "${bundle_base}.zip")")
           asset_srcs=("dist/${bundle_base}.tar.gz" "dist/${bundle_base}.zip")
+          repo_root="$(pwd -P)"
           mkdir -p dist/assets
           set -f
           # shellcheck disable=SC2206 # split on spaces and newlines, glob below
@@ -280,14 +286,29 @@ jobs:
           set +f
           shopt -s nullglob
           for pattern in ${patterns[@]+"${patterns[@]}"}; do
+            if [[ "$pattern" == /* || "/$pattern/" == */../* ]]; then
+              printf 'asset_paths pattern must be relative and inside the repository: %s\n' "$pattern" >&2
+              exit 1
+            fi
             matched=0
             for f in $pattern; do
               [[ -f "$f" ]] || continue
               matched=1
-              name="$(basename -- "$f" | sed -E 's/[^A-Za-z0-9._-]+/./g; s/\.+/./g; s/^\.//; s/\.$//')"
+              # A symlink could publish a file from outside the checkout (for example a secret).
+              if [[ -L "$f" || "$(cd "$(dirname -- "$f")" && pwd -P)/" != "$repo_root/"* ]]; then
+                printf 'asset_paths file is a symlink or outside the repository: %s\n' "$f" >&2
+                exit 1
+              fi
+              name="$(asset_name "$(basename -- "$f")")"
+              if [[ -z "$name" ]]; then
+                printf 'asset_paths file has no usable asset name (GitHub keeps only A-Z a-z 0-9 . _ -): %s\n' \
+                  "$f" >&2
+                exit 1
+              fi
               duplicate=0
               for i in "${!asset_names[@]}"; do
-                [[ "${asset_names[$i]}" == "$name" ]] || continue
+                # Case-insensitive: on macOS runners the staged copies would overwrite each other.
+                [[ "$(lower "${asset_names[$i]}")" == "$(lower "$name")" ]] || continue
                 duplicate=1
                 if [[ "${asset_srcs[$i]}" != "$f" ]]; then
                   printf 'Asset name collision: "%s" and "%s" would both be stored as "%s"\n' \
@@ -398,5 +419,5 @@ jobs:
           while IFS= read -r name; do
             [[ -n "$name" ]] || continue
             echo "Deleting stale asset '$name' from release '$RELEASE_TAG'"
-            gh release delete-asset "$RELEASE_TAG" "$name" --yes
+            gh release delete-asset --yes -- "$RELEASE_TAG" "$name"
           done <<< "$stale"

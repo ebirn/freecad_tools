@@ -114,7 +114,7 @@ class FakeRepo:
         reads = (["release", "view"], ["run", "download"])
         return [c for c in self.calls if c[:2] not in reads and not (c[0] == "api" and "-X" not in c)]
 
-    def publish(self, sha, fail=None, **inputs):
+    def publish(self, sha, fail=None, drop=None, **inputs):
         """Run the `run:` steps of the publish job in order, like a runner, until one fails."""
         values = _inputs(**{"bundle_paths": "README.md", "generated_paths": "", **inputs})
         job = _workflow()["jobs"]["publish-release"]
@@ -128,6 +128,8 @@ class FakeRepo:
         extra = {"GITHUB_SHA": sha, "GITHUB_ENV": str(github_env)}
         if fail:
             extra["FAKE_GH_FAIL"] = fail
+        if drop:
+            extra["FAKE_GH_DROP_UPLOAD"] = drop
         result = None
         for step in job["steps"]:
             if "run" not in step:
@@ -580,7 +582,7 @@ class TestRollingAssetCleanup:
         assert plates.state["releases"]["v0.9"] == older
         assert "old_plate.3mf" not in plates.state["releases"]["nightly"]["assets"]
         deletes = [c for c in plates.calls if c[:2] == ["release", "delete-asset"]]
-        assert deletes and all(c[2] == "nightly" for c in deletes)
+        assert deletes and all(c[c.index("--") + 1] == "nightly" for c in deletes)
 
     def test_versioned_release_deletes_no_assets(self, plates):
         # Given
@@ -600,3 +602,171 @@ class TestRollingAssetCleanup:
         assert [c for c in plates.calls if c[:2] == ["release", "delete-asset"]] == []
         assert "old_plate.3mf" in plates.state["releases"]["v1.0.0"]["assets"]
         assert plates.state["releases"]["nightly"]["assets"] == ["old_plate.3mf"]
+
+
+def _deletes(repo):
+    return [c for c in repo.calls if c[:2] == ["release", "delete-asset"]]
+
+
+class TestAssetNames:
+    """#58 review: asset names that GitHub or gh would treat differently."""
+
+    @pytest.mark.parametrize(
+        ("file_name", "asset"),
+        [("-x.3mf", "x.3mf"), ("readme.", "readme"), ("plate. b.3mf", "plate.b.3mf")],
+    )
+    def test_sanitised_name(self, repo, file_name, asset):
+        # Given
+        _write(repo.checkout, f"prints/{file_name}")
+
+        # When
+        result = repo.publish(SHA1, release_tag="v1.0.0", asset_paths="prints/*")
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert repo.state["releases"]["v1.0.0"]["assets"] == [*ARCHIVES_V1, asset]
+        assert _notes_assets(repo) == [*ARCHIVES_V1, asset]
+
+    def test_stale_asset_with_leading_dash_is_deleted(self, plates):
+        # Given: an asset added by hand, which gh would read as a flag
+        plates.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": ["-old.3mf"]}})
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert "-old.3mf" not in plates.state["releases"]["nightly"]["assets"]
+
+    @pytest.mark.parametrize("file_name", ["!!!", "...", "日本"])
+    def test_name_that_sanitises_to_empty_fails(self, plates, file_name):
+        # Given
+        _write(plates.checkout, f"odd/{file_name}")
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, asset_paths=f"odd/{file_name}")
+
+        # Then
+        assert result.returncode != 0
+        assert f"odd/{file_name}" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_case_only_collision_fails(self, plates):
+        # Given
+        _write(plates.checkout, "a/Plate.3mf", "b/plate.3mf")
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, asset_paths="a/*.3mf b/*.3mf")
+
+        # Then
+        assert result.returncode != 0
+        assert "a/Plate.3mf" in result.stderr and "b/plate.3mf" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_bundle_name_with_space_uses_stored_archive_names(self, plates):
+        # Given
+        plates.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": []}})
+
+        # When
+        result = plates.publish(SHA2, is_rolling_release=True, bundle_name="my project", **EXAMPLE)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert "my.project.zip" in _notes_assets(plates)
+        assert sorted(_notes_assets(plates)) == sorted(plates.state["releases"]["nightly"]["assets"])
+
+    def test_file_colliding_with_sanitised_archive_name_fails(self, plates):
+        # Given
+        _write(plates.checkout, "p/my.project.zip")
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, bundle_name="my project", asset_paths="p/*.zip")
+
+        # Then
+        assert result.returncode != 0
+        assert "p/my.project.zip" in result.stderr
+        assert plates.changing_calls() == []
+
+
+class TestAssetPathSafety:
+    """#58 review: never publish files from outside the checkout."""
+
+    def test_symlinked_file_fails(self, plates, tmp_path):
+        # Given
+        secret = tmp_path / "outside.txt"
+        secret.write_text("token")
+        (plates.checkout / "prints").mkdir()
+        (plates.checkout / "prints" / "link.3mf").symlink_to(secret)
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, asset_paths="prints/*.3mf")
+
+        # Then
+        assert result.returncode != 0
+        assert "prints/link.3mf" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_file_in_symlinked_directory_fails(self, plates, tmp_path):
+        # Given
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "secret.3mf").write_text("token")
+        (plates.checkout / "linked").symlink_to(outside)
+
+        # When
+        result = plates.publish(SHA1, is_rolling_release=True, asset_paths="linked/*.3mf")
+
+        # Then
+        assert result.returncode != 0
+        assert "linked/secret.3mf" in result.stderr
+        assert plates.changing_calls() == []
+
+    @pytest.mark.parametrize(
+        "pattern", ["/etc/hosts", "../gh-state.json", "prints/../../gh-state.json", "prints/../README.md"]
+    )
+    def test_absolute_or_parent_pattern_fails(self, plates, pattern):
+        # Given / When
+        result = plates.publish(SHA1, is_rolling_release=True, generated_paths="prints", asset_paths=pattern)
+
+        # Then
+        assert result.returncode != 0
+        assert f"must be relative and inside the repository: {pattern}" in result.stderr
+        assert plates.changing_calls() == []
+
+    def test_pattern_matching_only_a_directory_fails(self, plates):
+        # Given / When
+        result = plates.publish(SHA1, is_rolling_release=True, generated_paths="prints", asset_paths="pri*")
+
+        # Then
+        assert result.returncode != 0
+        assert "pri*" in result.stderr
+        assert plates.changing_calls() == []
+
+
+class TestCleanupGuards:
+    """#58 review: the cleanup must not delete when it cannot trust the listing or the input."""
+
+    def test_asset_missing_after_upload_deletes_nothing(self, plates):
+        # Given
+        plates.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": ["old.3mf"]}})
+
+        # When
+        result = plates.publish(SHA2, drop="plate_a.3mf", is_rolling_release=True, **EXAMPLE)
+
+        # Then
+        assert result.returncode != 0
+        assert "plate_a.3mf" in result.stderr
+        assert _deletes(plates) == []
+        assert "old.3mf" in plates.state["releases"]["nightly"]["assets"]
+
+    def test_whitespace_only_asset_paths_deletes_nothing(self, repo):
+        # Given
+        repo.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": ["hand.txt"]}})
+
+        # When
+        result = repo.publish(SHA2, is_rolling_release=True, asset_paths=" \n  ")
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert _deletes(repo) == []
+        assert "hand.txt" in repo.state["releases"]["nightly"]["assets"]
