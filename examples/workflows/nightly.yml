@@ -1,0 +1,25 @@
+# Nightly release for a FreeCAD project that uses freecad_tools.
+# Copy to .github/workflows/nightly.yml and change the project name and the paths.
+# @main: no release after v0.6.0 exists yet, and v0.6.0 fails when bundle_paths
+# contains a directory. See "Pinning" in the freecad_tools README.
+name: Nightly Release
+
+"on":
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@main
+    with:
+      config_path: .freecad_tools/config.yml
+      gui_session: run
+      is_rolling_release: true
+      bundle_name: MyProject-nightly
+      bundle_paths: README.md MyProject.FCStd .freecad_tools/config.yml
+      generated_paths: docs prints
