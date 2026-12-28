@@ -68,7 +68,9 @@ python3 tools/export.py
 python3 tools/export.py path/to/config.yml
 python3 tools/export.py --config path/to/config.yml
 
-# Validate config without exporting
+# Validate config without exporting: opens each source document and checks every
+# configured name (bodies, screenshots.bodies, techdraw.pages, bom.assembly,
+# bom.spreadsheet_name), reports all missing names, exits non-zero if any is missing
 python3 tools/export.py path/to/config.yml --dry-run
 
 # Build slicer commands but do not execute slicers
@@ -106,7 +108,7 @@ python3 tools/export.py --help
 |--------|-------|-------------|
 | `--config PATH` | `-c PATH` | Specify YAML config file path |
 | `--verbose` | `-v` | Enable debug logging output |
-| `--dry-run` | | Validate config without performing export |
+| `--dry-run` | | Validate config and check all configured names in the source documents, without export |
 | `--slicer-dry-run` | | Build slicer commands but skip slicer execution |
 | `--name NAME` | `-n NAME` | Export only the item with this name (from multi-item config) |
 | `--list-exports` | | Print available export item names and exit |
@@ -143,63 +145,161 @@ just gcode-bounds test_output/gcode/<file>.gcode
 
 ### Container Image Workflow
 
-This repository can build and publish a container image to GHCR via:
+This repository builds two container images and publishes them to GHCR with
+`.github/workflows/build-container-image.yml`. The build runs after CI passes for a push to a branch
+or a `v*` tag, and by hand (`workflow_dispatch`).
 
-- `.github/workflows/build-container-image.yml`
+| Variant | FreeCAD | Tags |
+| --- | --- | --- |
+| `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
+| `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Triggers:
-- Pushes to branches (including `main`)
-- Version tags (`v*`)
-- Manual run (`workflow_dispatch`)
+Examples: `freecad-main`, `freecad-v0.5.0`, `tools-main`. The images are built for `linux/amd64` only.
 
-Published image tags include:
-- `latest` for slim image (default branch)
-- `freecad-latest` for FreeCAD-enabled image (default branch)
-- variant-prefixed branch/tag/SHA tags (for example `slim-main`, `freecad-main`, `slim-<sha>`, `freecad-<sha>`)
-
-Example usage:
+Use the `freecad` image for exports. The reusable workflows run it like this:
 
 ```bash
-docker pull ghcr.io/ebirn/freecad_tools:latest
-docker run --rm -v "$PWD:/workspace" ghcr.io/ebirn/freecad_tools:latest tests/export_test_config.yml --dry-run
-
-docker pull ghcr.io/ebirn/freecad_tools:freecad-latest
-docker run --rm -v "$PWD:/workspace" ghcr.io/ebirn/freecad_tools:freecad-latest tests/export_test_config.yml
+docker run -d --rm --name freecad-tools-export -v "$PWD:/project" ghcr.io/ebirn/freecad_tools:freecad-latest
+docker exec --user abc --workdir /project freecad-tools-export \
+  /freecad_tools/export.sh --config /project/.freecad_tools/config.yml --gui-session run --dry-run
+docker stop freecad-tools-export
 ```
 
-Use `:latest` for lightweight tooling tasks and `:freecad-latest` for full export runs requiring FreeCAD.
+Remove `--dry-run` to write the files. On a Linux host the container user `abc` needs write access
+to the output directory: the workflow runs `chown -R abc:abc` on it first.
+
+The `tools` image has no FreeCAD: every export command, `--dry-run` included, exits with 1 in it.
 
 ### Reusable GitHub Workflows (for Consumer Repos)
 
-`freecad_tools` publishes reusable workflows that consumer repositories can call directly:
+`freecad_tools` publishes two reusable workflows that a FreeCAD project repository calls with `uses:`:
 
-- `.github/workflows/reusable-build-3mf-artifacts.yml`
-- `.github/workflows/reusable-publish-nightly-release.yml`
-- `.github/workflows/reusable-publish-tagged-release.yml`
+- `.github/workflows/reusable-build-3mf-artifacts.yml`: runs the export in the `freecad` container
+  image and uploads the generated files as the artifact `freecad-tools-artifacts`.
+- `.github/workflows/reusable-publish-release.yml`: checks `bundle_paths`, runs the export with the
+  build workflow, and publishes a GitHub release. `is_rolling_release: true` gives the rolling
+  release `nightly`; `false` gives a versioned release.
 
-These workflows are designed for FreeCAD project repositories (for example `Moxon_OE1EBG`) and only validate files available in the caller repository.
-They do **not** depend on internal `freecad_tools` Python scripts during consumer runs.
+They use only files of the calling repository. You need no other repository and no local copy of
+`freecad_tools`.
 
-Suggested usage:
+#### Caller workflows to copy
+
+Copy these files to `.github/workflows/` in your repository. Change only the project name and the paths.
+
+| File | Trigger | Calls | Permissions |
+| --- | --- | --- | --- |
+| [`examples/workflows/ci.yml`](examples/workflows/ci.yml) | push to `main`, pull request, by hand | `reusable-build-3mf-artifacts.yml` with `dry_run: true` | `contents: read` |
+| [`examples/workflows/nightly.yml`](examples/workflows/nightly.yml) | every night, by hand | `reusable-publish-release.yml` with `is_rolling_release: true` | `contents: write`, `actions: read` |
+| [`examples/workflows/tag.yml`](examples/workflows/tag.yml) | push of a `v*` tag, by hand with `release_tag` | `reusable-publish-release.yml` with `is_rolling_release: false` | `contents: write`, `actions: read` |
+
+- Use `ci.yml` to check every change: the dry run checks the config and that the source files exist.
+  It writes no files.
+- Use `nightly.yml` for a download of the latest state. Each run replaces the assets of the release `nightly`.
+- Use `tag.yml` for versions. Push a tag (`git tag v1.0.0 && git push origin v1.0.0`) or start it
+  by hand with the tag name.
+
+The publish job writes the release and downloads the artifact of the export job. For this it needs
+`contents: write` and `actions: read`. Without a `permissions:` block the job gets the default
+permissions of the repository, which are often read-only.
+
+A minimal `.freecad_tools/config.yml` for a repository with `example.FCStd` (a copy of
+[`examples/example.FCStd`](examples/example.FCStd)) in the root:
+
+```yaml
+export:
+  - name: example
+    source: example.FCStd
+    body_source: config
+    bodies:
+      - Body
+      - Body001
+    output: prints/example.3mf
+```
+
+With this config the callers need these changes: `MyProject.FCStd` becomes `example.FCStd`, and the
+repository needs a `README.md`.
+
+#### Inputs of `reusable-build-3mf-artifacts.yml`
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `config_path` | `.freecad_tools/config.yml` | Export config, relative to `project_root`. |
+| `export_name` | `""` | Export only this `export[].name` (`--name`). Empty: all items. |
+| `project_root` | `.` | Directory in the repository where the export runs. |
+| `gui_session` | `item` | `item`: one GUI session per export item. `run`: one GUI session for the full run. |
+| `dry_run` | `true` | `true`: check the config only (`--dry-run --slicer-dry-run`), write no files, upload no artifact. Set `false` to export. |
+| `artifact_glob` | `prints/**` | Files to upload as the artifact `freecad-tools-artifacts`. |
+| `container_image` | `ghcr.io/ebirn/freecad_tools:freecad-latest` | Image that runs the export. See [Pinning](#pinning). |
+| `runner` | `ubuntu-latest` | Runner label. |
+| `output_root` | `""` | `--output-root` for the export. Empty: the config or the project root decides. |
+| `techdraw_timeout` | `300` | TechDraw timeout in seconds (`FREECAD_TOOLS_TECHDRAW_TIMEOUT`). |
+
+#### Inputs of `reusable-publish-release.yml`
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `config_path` | `.freecad_tools/config.yml` | Export config, relative to `project_root`. |
+| `project_root` | `.` | Directory in the repository where the export runs. |
+| `gui_session` | `run` | GUI session mode of the export (`item` or `run`). |
+| `dry_run` | `false` | `true`: check `bundle_paths` and the export config only. Creates or changes no tag, release or asset. |
+| `runner` | `ubuntu-latest` | Runner label. |
+| `container_image` | `ghcr.io/ebirn/freecad_tools:freecad-latest` | Image that runs the export. See [Pinning](#pinning). |
+| `output_root` | `generated` | Output root of the export. All of it goes into the artifact. |
+| `techdraw_timeout` | `300` | TechDraw timeout in seconds. |
+| `is_rolling_release` | `false` | `true`: release `nightly`, updated in place on each run. `false`: versioned release. |
+| `release_tag` | `""` | Tag of a versioned release. Empty: the pushed tag; a run that is not a tag push then fails. Ignored when `is_rolling_release` is `true`. |
+| `bundle_name` | `demo-artifacts` | File name of the assets: `<bundle_name>.tar.gz` and `.zip`. A versioned release adds `-<tag>`. |
+| `bundle_paths` | `README.md .freecad_tools/config.yml example.FCStd .github/workflows` | Space-separated repository files or directories in the bundle. Each must exist, or the run fails. The checksums in the release notes cover every file in them. The default suits only the demo project: set your own. |
+| `generated_paths` | `generated` | Space-separated paths of generated files in the bundle, relative to `output_root`. Missing paths are skipped. A path that also exists in the repository is taken from the repository. The default `generated` takes the full export output. |
+| `asset_paths` | `""` | Glob patterns of files to attach to the release as separate assets, next to the two archives. See the notes below. |
+
+#### Pinning
+
+The examples use `@main`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a directory
+(fixed on `main`, #57), and the registry has no image for it. Pin when a release after `v0.6.0` exists.
+
+The workflow reference does not pin the tool. `container_image` defaults to `freecad-latest`, which
+changes with every push to the default branch. To pin, set both to the same version:
 
 ```yaml
 jobs:
   publish:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-nightly-release.yml@main
+    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@vX.Y.Z
     with:
-      config_path: .freecad_tools/config.yml
-      project_root: .
-      gui_session: run
-      dry_run: false
-      bundle_paths: README.md INSTRUCTIONS.md Moxon_OE1EBG.FCStd
-      generated_paths: docs prints
+      container_image: ghcr.io/ebirn/freecad_tools:freecad-vX.Y.Z
+      # other inputs as in examples/workflows/nightly.yml
 ```
 
-Notes:
+`examples/workflows/ci.yml` needs the same two changes: `@vX.Y.Z` and `container_image`.
+
+To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
+An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
+[package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
+On 2026-12-28 there were images for `v0.5.0` and none for `v0.6.0`.
 
 - `bundle_paths` are required repository files or directories; workflow fails if any path is missing.
 - `generated_paths` are optional generated directories/files included when present.
 - Checksums are generated from `bundle_paths` (every file inside a listed directory, sorted) and published in release notes.
+- `dry_run: true` validates `bundle_paths` and the export config only. It creates or changes no tag, release or asset.
+- `asset_paths` (optional) attaches files directly to the release, next to the two archives. It takes glob
+  patterns separated by spaces or newlines, relative to the repository root, for example
+  `asset_paths: prints/*.3mf docs/*.csv docs/*.pdf`. Patterns can match generated files (from `generated_paths`)
+  and committed files. A pattern without a matching file fails the job before the release changes.
+- Release assets have no folders, and GitHub replaces special characters in asset names (a space becomes `.`).
+  If two selected files, or a file and an archive, get the same asset name, the job fails before the release
+  changes and names both paths.
+- Selected files must be regular files inside the repository: a symlink, an absolute pattern or a pattern with a
+  `..` component fails the job. A file name that keeps no allowed character (for example only non-ASCII letters)
+  fails the job. Asset names are compared without case. `**` is not supported (it acts like `*`).
+- On the rolling `nightly` release with `asset_paths` set, the job deletes every asset that the run did not
+  upload, after all uploads succeeded. This also deletes assets added by hand. Versioned releases and all other
+  releases keep their assets.
+- If the upload fails, the tag and the release notes are already updated, and `--clobber` has already deleted
+  the old asset of each name it replaced. So an asset can be missing until the next successful run, which repairs
+  the release. Only the stale-asset cleanup is skipped completely.
+- A versioned release that you publish again with fewer files keeps its older assets, so its notes then list
+  fewer assets than the release holds.
 - For stable pipelines, pin reusable workflow usage to a tag or commit SHA instead of `@main`.
 
 ### Publishing Runbooks (Operator Guide)
@@ -217,30 +317,36 @@ the reusable workflows.
 Use this when you want a rolling, latest bundle for testing/download.
 
 1. Ensure workflow reference is current in your consumer repo:
-   - `ebirn/freecad_tools/.github/workflows/reusable-publish-nightly-release.yml@<ref>`
+   - `ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@<ref>` with `is_rolling_release: true`
 2. Confirm required bundle inputs exist in your repo:
    - every path listed in `bundle_paths`
 3. Trigger workflow manually (`workflow_dispatch`) once after config changes.
 4. Verify jobs complete:
    - `validate-release-readiness`
    - `validate-export-config / build-3mf-artifacts`
-   - `publish-nightly-release`
+   - `publish-release`
 5. Open the `nightly` release and confirm assets:
    - `<bundle>.tar.gz`, `<bundle>.zip`
    - notes include checksum block
+   - the `nightly` tag points to the commit that the run built (each run moves it)
+   - the release is a prerelease, so GitHub never shows it as "Latest": `/releases/latest` links do not
+     find it
+6. If GitHub rejects moving the tag, the log shows its message. Possible causes: a tag ruleset or protected
+   tag, an immutable release, a token without `contents: write`, or commits that change `.github/workflows`.
+   Delete the release and tag once (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
 
 #### Tagged Release Runbook
 
 Use this for versioned, reproducible releases.
 
 1. Ensure workflow reference is current:
-   - `ebirn/freecad_tools/.github/workflows/reusable-publish-tagged-release.yml@<ref>`
+   - `ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@<ref>` with `is_rolling_release: false`
 2. Verify `bundle_paths` and expected generated directories.
 3. Trigger by tag push (`v*`) or manual dispatch with `release_tag`.
 4. Verify jobs complete:
    - `validate-release-readiness`
    - `validate-export-config / build-3mf-artifacts`
-   - `publish-tagged-release`
+   - `publish-release`
 5. Confirm GitHub release exists for the intended tag with:
    - release notes
    - `.tar.gz` and `.zip` assets
@@ -266,7 +372,7 @@ Use this for versioned, reproducible releases.
 
 - **Reference drift**
   - Symptom: behavior changed unexpectedly after upstream workflow updates.
-  - Fix: pin reusable workflow references to a tag or commit SHA instead of `@main`.
+  - Fix: pin the workflow reference and `container_image` together (see [Pinning](#pinning)).
 
 #### Fresh-User Trial Checklist
 
@@ -350,8 +456,10 @@ export:
   - name: Demo
     source: example.FCStd
     output: prints/demo.3mf
+    techdraw_source: all
     techdraw:
       output_dir: docs
+    screenshot_source: export
     screenshots:
       enabled: true
       output_dir: docs/images
@@ -364,6 +472,17 @@ With this config, files resolve under `generated/`:
 - `generated/docs/Demo.pdf`
 - `generated/docs/images/...`
 - `generated/docs/bom.csv`
+
+The output root applies to every relative output path: explicit paths, each entry of a `bom` list, and the
+defaults for paths you leave out. Slicer G-code without `slicer.output_dir` goes next to the 3MF file. The
+defaults, relative to the output root:
+
+| Output | Default |
+| --- | --- |
+| 3MF (`output`) | `prints/<name>.3mf` |
+| TechDraw PDF (`techdraw.output_dir`) | `docs/<name>.pdf` |
+| BOM CSV (`bom.output`) | `docs/<name>_bom.csv` |
+| Screenshots (`screenshots.output_dir`) | `prints/images/` |
 
 ---
 
@@ -521,7 +640,7 @@ Position bodies exactly where they should be without manual adjustment.
 
 **Euler Format** (existing, backward compatible):
 ```yaml
-rotation: [0, 0, 45]  # [X, Y, Z] degrees, intrinsic XYZ order
+rotation: [0, 0, 45]  # [X, Y, Z] degrees around the fixed document axes: X first, then Y, then Z
 ```
 
 **Axis+Angle Format** (NEW - matches FreeCAD GUI):
@@ -561,16 +680,59 @@ export:
 - ✅ Supports multiple copies with different positions
 - ✅ Axis+Angle format matches FreeCAD Properties panel display
 
-**Rotation Details**:
-- Euler: `rotation: [X, Y, Z]` - degrees around each axis, intrinsic XYZ order
-- Axis+Angle: `rotation: {axis: [x, y, z], angle: deg}` - direction vector + angle
-- Example Euler: `[45, 0, 0]` = 45° around body's X-axis
-- Example Axis+Angle: `{axis: [0, 0, 1], angle: 90}` = 90° around Z-axis
+**How rotation and position work**:
 
-**Position Details**:
-- `position: [X, Y, Z]` - millimeter offset from origin
-- Example: `[10, 0, 0]` = 10mm in positive X direction
-- Example: `[0, 20, 5]` = 20mm in Y, 5mm in Z
+The body is exported with the coordinates of its own shape: its `Shape` with the body's own Placement. The
+Placement of an `App::Part` container that holds the body is not applied. Then the transform is applied:
+
+1. `rotation` turns the body around the **document origin** (not around the part), using the fixed document
+   axes.
+2. `position` then moves the body by an offset in mm from its place in the document (not from the origin).
+
+- Euler: `rotation: [X, Y, Z]` - degrees around the document X, Y and Z axes, applied X first, then Y, then Z
+  (rotation matrix `Rz · Ry · Rx`)
+- Axis+Angle: `rotation: {axis: [x, y, z], angle: deg}` - direction vector through the document origin + angle
+- Example Euler: `[45, 0, 0]` = 45° around the document X-axis
+- Example Axis+Angle: `{axis: [0, 0, 1], angle: 90}` = 90° around the document Z-axis
+- Example position: `[10, 0, 0]` = 10 mm further in +X than the body is in the document
+
+Example for a body that is not at the origin: in `examples/example.FCStd`, the body `Body` (label "Cube") lies
+at X 94..144, Y 0..50 in the document.
+
+```yaml
+bodies:
+  - body: Body
+    rotation: [0, 0, 90]     # turns around the origin: now X -50..0, Y 94..144
+    position: [160, 0, 0]    # moves by +160 mm in X: now X 110..160, Y 94..144
+```
+
+**Print plate check** (optional): with `plate`, the export checks the placed parts before it writes the 3MF
+file.
+
+```yaml
+export:
+  - name: Plate
+    source: example.FCStd
+    bodies:
+      - body: Body
+        rotation: [0, 0, 90]
+        position: [160, 0, 0]
+      - body: Body001
+        position: [50, 50, 50]
+    plate:
+      size: [180, 180]    # usable bed in mm, corner at 0,0
+```
+
+- Each part must lie inside the bed in X and Y after rotation and position.
+- No two parts may share volume. Parts whose bounding boxes overlap but whose volumes do not (for example
+  nested L-shaped parts) pass.
+- On a problem the export fails and writes no 3MF file. The error names the parts and gives the distance over
+  the edge or the shared volume. All problems of an item (plate problems and missing bodies) are reported
+  together. A real export stops at the first item that fails; `--dry-run` makes the same checks and reports
+  the problems of all items.
+- The check also covers `body_source: properties` and repeated bodies (`ExportCount`).
+- Not checked: part height, parts above the bed, distance between parts, brim and skirt. Without `plate`,
+  nothing is checked.
 
 ---
 
@@ -701,8 +863,8 @@ export:
       - MainBody
       - Feed001
     output: prints/Antenna.3mf
+    techdraw_source: all     # all = every TechDraw page; config = only techdraw.pages
     techdraw:
-      pages: []              # Empty = export all TechDraw pages
       output_dir: docs       # Where to save exported files
       format: pdf            # Currently only 'pdf' supported
       instructions: INSTRUCTIONS.md  # Optional: markdown rendered into PDF
@@ -733,6 +895,7 @@ export:
     source: Antenna.FCStd
     bodies: [MainBody, Feed001]
     output: prints/Antenna.3mf
+    screenshot_source: export   # export = the export bodies; config = screenshots.bodies
     screenshots:
       enabled: true
       output_dir: docs/images/
@@ -769,6 +932,11 @@ export:
         - price
 ```
 
+The CSV is written for every item with `bom:`. It needs no `techdraw:` entry and does not start the FreeCAD
+GUI. With `techdraw:`, the PDF also contains the BOM (the last one of a `bom` list). `--screenshots-only`
+writes no BOM. Without `output`, the CSV goes to `docs/<name>_bom.csv`. `output_root` applies to every BOM
+path (see "Output Root Override").
+
 **BOM Sources** (tried in order):
 
 1. **`assembly`** - FreeCAD 1.0+ native Assembly workbench
@@ -791,10 +959,46 @@ bom:
   output: docs/parts.csv
 ```
 
+**Spreadsheet layout**: a sheet is the place to list bought parts such as tubing, wire or screws next to the
+printed parts. Example sheet named `BOM`:
+
+| | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| 1 | Part | Quantity | Length (mm) | Material |
+| 2 | Boom front piece | 1 | 199 | PVC square tube 15.5 x 15.5 x 1.5 mm |
+| 3 | Coax, m | 1.5 | | RG-316 |
+| 4 | ClipCross | 4 | | PETG, printed |
+
+- The reader skips row 1. Write column titles there for yourself.
+- Column A is the label. A row without a label is skipped.
+- Column B is the quantity: a whole or a decimal number (`2` stays `2`). An empty cell gives `1`. Other text,
+  such as `as needed`, stays as text, and the log shows a warning with the cell.
+- The columns from C onward take the names in `fields`, in that order. The CSV header uses the names as you
+  write them in the config. A field without a column stays empty.
+- A formula cell gives its computed value. A formula that fails gives an empty value and a warning.
+
+With this config:
+
+```yaml
+bom:
+  source: spreadsheet
+  output: docs/Antenna_BOM.csv
+  fields: [Length (mm), Material]
+```
+
+the CSV is:
+
+```
+label,quantity,Length (mm),Material
+Boom front piece,1,199,PVC square tube 15.5 x 15.5 x 1.5 mm
+"Coax, m",1.5,,RG-316
+ClipCross,4,,"PETG, printed"
+```
+
 **What gets generated**:
 - CSV file with columns matching the BOM source:
   - **Assembly**: Columns from BomObject (e.g., `Index`, `Name`, `Description`, `File Name`, `Quantity`)
-  - **Spreadsheet**: Columns from spreadsheet cells
+  - **Spreadsheet**: `label`, `quantity`, plus the custom fields from columns C onward (see "Spreadsheet layout")
   - **Parts**: `label`, `quantity`, plus any custom fields
 - Example output (assembly source):
   ```
@@ -823,17 +1027,29 @@ export:
 ```
 
 Notes:
-- `output_root` applies to relative output fields (`output`, `techdraw.output_dir`, `screenshots.output_dir`, `bom.output`, `slicer.output_dir`).
+- `output_root` applies to relative output fields (`output`, `techdraw.output_dir`, `screenshots.output_dir`, `bom.output`, `slicer.output_dir`), to every entry of a `bom` list, and to the defaults of these fields.
 - Absolute paths are preserved.
 - `source` remains resolved from project/config location.
+
+### TechDraw and Screenshot Source Selectors
+
+An export item with a `techdraw:` mapping must set `techdraw_source`. An export item with a
+`screenshots:` mapping must set `screenshot_source`. Without them the config validation fails.
+`screenshots: true` (short form) needs no `screenshot_source`.
+
+| Key | Value | Effect |
+| --- | --- | --- |
+| `techdraw_source` | `all` | Export every TechDraw page of the document. `techdraw.pages` is ignored. |
+| `techdraw_source` | `config` | Export only the pages in `techdraw.pages` (labels). The list must not be empty. |
+| `screenshot_source` | `export` | Screenshot the bodies of the export item (`bodies:` or the `ExportTo3MF` properties). |
+| `screenshot_source` | `config` | Screenshot only the bodies in `screenshots.bodies`. The list must not be empty. |
 
 ### TechDraw Export Configuration
 
 ```yaml
+techdraw_source: config             # Required with techdraw: (all or config, see above)
 techdraw:                           # Optional: export technical drawings
-  pages: []                         # Which pages to export
-                                    # - Empty/omitted = all pages
-                                    # - List page labels: ["Drawing1", "Assembly"]
+  pages: ["Drawing1", "Assembly"]   # Page labels; used only with techdraw_source: config
   output_dir: docs                  # Where to save exported files
   format: pdf                       # Currently only 'pdf' supported
   instructions: INSTRUCTIONS.md     # Optional: markdown file to include in PDF report
@@ -842,6 +1058,7 @@ techdraw:                           # Optional: export technical drawings
 ### Screenshot Configuration
 
 ```yaml
+screenshot_source: export           # Required with a screenshots: mapping (export or config, see above)
 screenshots:                        # Optional: generate PNG/JPG screenshots
   enabled: true                     # Boolean, or use short form: screenshots: true
   output_dir: docs/images           # Where to save images
@@ -865,6 +1082,7 @@ bom:                                # Optional: generate bill of materials
   output: docs/bom.csv              # CSV output file path
   spreadsheet_name: BOM             # (optional) Spreadsheet name if not "BOM"
   fields:                           # (optional) Custom property names to extract
+                                    # ('spreadsheet': names for columns C, D, ... in order)
     - material
     - vendor
     - price
@@ -930,13 +1148,14 @@ export:
     keep_stl: false
 
     # Technical drawings
+    techdraw_source: all          # All TechDraw pages
     techdraw:
-      pages: []                   # All TechDraw pages
       output_dir: docs
       format: pdf
       instructions: INSTRUCTIONS.md
 
     # Screenshots for publication
+    screenshot_source: export     # Screenshot the export bodies
     screenshots:
       enabled: true
       output_dir: docs/images
@@ -1012,6 +1231,10 @@ export:
     # Output location (optional, defaults to prints/{name}.3mf)
     output: prints/MyExport.3mf
 
+    # Print plate check (optional): fail if a part is off the bed in X/Y or two parts share volume
+    plate:
+      size: [180, 180]                    # usable bed in mm, corner at 0,0
+
     # Preserve printer settings from template (optional)
     template: template_print_settings.3mf
 
@@ -1034,17 +1257,24 @@ export:
 
 ### 1. Automatic Exports with Git Hooks
 
-Setup automatic exports when you push to git:
+Setup automatic exports when you push to git.
+
+Requirements for the hook (`language: script`: it runs `hooks/freecad-export` with the `python3` on your `PATH`,
+not in a pre-commit environment):
+
+- FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
+- PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
+- For TechDraw PDFs also `reportlab` and `pypdf` for that `python3`.
 
 ```bash
 cd MyProject
 
 # Copy hook config
-cp /path/to/freecad_tools/templates/pre-commit-config.yaml.example .pre-commit-config.yaml
+cp /path/to/freecad_tools/examples/pre-commit-config.yaml.example .pre-commit-config.yaml
 
 # Install pre-commit
 pip install pre-commit
-pre-commit install --hook-stage pre-push
+pre-commit install --hook-type pre-push
 
 # Now exports happen automatically on git push!
 git add .
@@ -1067,10 +1297,12 @@ export name:
     freecad-export --config .freecad_tools/config.yml --name {{name}}
 ```
 
-If your `pre-commit` version forwards extra hook args reliably, this form is also supported:
+`pre-commit run` accepts no extra arguments for a hook. To pass fixed arguments, set `args:` for the
+hook in `.pre-commit-config.yaml`; the hook forwards them to the exporter:
 
-```bash
-pre-commit run freecad-export-manual --hook-stage manual -- --config .freecad_tools/config.yml --name Moxon_OE1EBG_round
+```yaml
+      - id: freecad-export-manual
+        args: [--config, .freecad_tools/config.yml, --name, Moxon_OE1EBG_round]
 ```
 
 ### 2. Multiple Copies with Different Orientations
@@ -1277,14 +1509,15 @@ freecad_tools/
 │   ├── generate_variant_configs.py     # Create design variants
 │   └── variant_array_assignment.py     # Manage array-based variants
 │
-├── templates/                          # Example configurations
-│   ├── pre-commit-config.yaml.example  # Hook setup template
-│   └── export.yml.example              # Legacy export config template
+├── templates/                          # 3MF templates
+│   └── template_print_settings.3mf     # PrusaSlicer settings template
 │
 ├── examples/                           # Sample files
 │   ├── example.FCStd                   # Sample FreeCAD document
 │   ├── example.3mf                     # Sample output
-│   └── config.yml                      # Unified example config
+│   ├── config.yml                      # Unified example config
+│   ├── pre-commit-config.yaml.example  # Hook setup template
+│   └── workflows/                      # Caller workflows: ci.yml, nightly.yml, tag.yml
 │
 ├── .pre-commit-hooks.yaml              # Hook definitions for projects
 ├── pyproject.toml                      # Python dependencies
@@ -1413,14 +1646,16 @@ which freecadcmd
 where freecadcmd.exe
 ```
 
-### "Body not found" warning
+### "Body not found" error
 
-The body name in config doesn't match:
+A body in `bodies` does not exist in the source document, has no shape, or cannot be exported. The export
+fails with a non-zero exit code and writes no 3MF file for that item (a 3MF of that item from an earlier run
+is removed). An empty body (null shape) counts as "no shape". The error names the export item, the
+source file and the body, and lists the available bodies as `Label (Name)`. `--dry-run` reports the same
+error for every wrong name of all items in one run.
 
-**Solution**: Check the exact name in FreeCAD:
-- In FreeCAD tree, right-click body → Properties
-- Look for "Label" or "Name"
-- Use the Label (user-friendly name) in config
+**Solution**: Use the Name or the Label from the error's list of available bodies (Name is matched first,
+then Label). In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
 
 ### "3MF file not created"
 

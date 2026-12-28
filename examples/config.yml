@@ -34,7 +34,7 @@ export:
     bodies:
       # Simple string format - no transforms
       - Feed001
-      # Object format - with Euler rotation [X, Y, Z] degrees, intrinsic XYZ order
+      # Object format - with Euler rotation [X, Y, Z] degrees around the fixed document axes (X, then Y, then Z)
       - body: "Angle Round"
         rotation: [0, 0, 45]    # Euler: 45° around Z
       # Same body with different position
@@ -66,6 +66,27 @@ export:
     metadata:
       Project: "Moxon_OE1EBG_AxisAngle"
       RotationFormat: "AxisAngle"
+
+  # Print plate check: rotation and position move each body from its place in the document
+  # (rotation turns around the document origin, then position adds an offset in mm).
+  # With plate.size set, the export and --dry-run fail if a part is outside the bed in X/Y
+  # (bed corner at 0,0) or if two parts share volume.
+  - name: Example_Plate
+    source: example.FCStd
+    body_source: config
+    bodies:
+      # Body (label "Cube") is at X 94..144, Y 0..50 in the document. Turned 90° around Z
+      # it is at X -50..0, Y 94..144; position [160, 0, 0] moves it to X 110..160.
+      - body: Body
+        rotation: [0, 0, 90]
+        position: [160, 0, 0]
+      # Body001 (label "Sphere", radius 50) is centered at the document origin:
+      # move it to X/Y 0..100, onto the bed.
+      - body: Body001
+        position: [50, 50, 50]
+    plate:
+      size: [180, 180]          # usable bed in mm, corner at 0,0
+    output: prints/Example_Plate.3mf
 
   # NEW! Example: Property-based body selection
   - name: PropertyExport
