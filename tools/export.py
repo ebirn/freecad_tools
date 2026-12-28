@@ -123,7 +123,10 @@ def parse_args():
         action="store_true",
         help="With --doctor: print the report as JSON",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.json and not args.doctor:
+        parser.error("--json requires --doctor")
+    return args
 
 
 def main():

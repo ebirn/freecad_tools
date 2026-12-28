@@ -1382,7 +1382,7 @@ The JSON output is a list of objects with `name`, `status`, `detail` and `hint`.
 
 The exit code is 1 if any check is `missing`. Python and `freecadcmd` are always required. With a config,
 `lib3mf` is required, the GUI binary is required if an item uses `techdraw` or `screenshots`, and each
-enabled slicer is required. Without a config these are only warnings, and a missing config is a warning too.
+enabled slicer is required unless it has `dry_run: true` or `run_after_export: false`. Without a config these are only warnings, and a missing config is a warning too.
 
 ### "FreeCAD not found"
 

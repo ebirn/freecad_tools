@@ -191,8 +191,99 @@ class TestConfig:
         assert "slicer_prusa" not in by_name
         assert doctor.exit_code(checks) == 1
 
+    def test_non_utf8_config_is_invalid(self, tmp_path, freecad_present, no_optional_binaries):
+        cfg = tmp_path / "config.yml"
+        cfg.write_bytes(b"export:\n  - name: caf\xe9\n")
+        check = _by_name(doctor.run_checks(cfg))["config"]
+        assert check["status"] == "missing"
+        assert str(cfg) in check["detail"]
+
+    @pytest.mark.parametrize("engine_line", ["      engine: [prusa]\n", "", "      engine: cura\n"])
+    def test_invalid_or_missing_slicer_engine_is_config_problem(
+        self, tmp_path, freecad_present, no_optional_binaries, engine_line
+    ):
+        cfg = tmp_path / "config.yml"
+        cfg.write_text("export:\n  - name: a\n    slicer:\n      enabled: true\n" + engine_line, encoding="utf-8")
+        with patch.dict(sys.modules, {"lib3mf": _fake_lib3mf()}):
+            checks = doctor.run_checks(cfg)
+        by_name = _by_name(checks)
+        assert by_name["config"]["status"] == "missing"
+        assert "slicer.engine must be one of: prusa, orca" in by_name["config"]["detail"]
+        # no per-item slicer check (e.g. "slicer_None"); only the generic optional ones for an unusable config
+        slicer_checks = {n: c["status"] for n, c in by_name.items() if n.startswith("slicer_")}
+        assert slicer_checks == {"slicer_prusa": "warn", "slicer_orca": "warn"}
+        assert doctor.exit_code(checks) == 1
+
+    @pytest.mark.parametrize("extra", ["      dry_run: true\n", "      run_after_export: false\n"])
+    def test_slicer_not_run_by_export_is_only_warning(self, tmp_path, freecad_present, no_optional_binaries, extra):
+        cfg = tmp_path / "config.yml"
+        cfg.write_text(
+            "export:\n  - name: a\n    slicer:\n      enabled: true\n      engine: orca\n" + extra, encoding="utf-8"
+        )
+        with patch.dict(sys.modules, {"lib3mf": _fake_lib3mf()}):
+            checks = doctor.run_checks(cfg)
+        assert _by_name(checks)["slicer_orca"]["status"] == "warn"
+        assert doctor.exit_code(checks) == 0
+
+    def test_slicer_required_if_any_item_runs_it(self, tmp_path, freecad_present, no_optional_binaries):
+        cfg = tmp_path / "config.yml"
+        cfg.write_text(
+            "export:\n"
+            "  - name: a\n    slicer:\n      enabled: true\n      engine: orca\n      dry_run: true\n"
+            "  - name: b\n    slicer:\n      enabled: true\n      engine: orca\n",
+            encoding="utf-8",
+        )
+        with patch.dict(sys.modules, {"lib3mf": _fake_lib3mf()}):
+            checks = doctor.run_checks(cfg)
+        assert [c["status"] for c in checks if c["name"] == "slicer_orca"] == ["missing"]
+
+
+class TestFreecadcmdEdgeCases:
+    def test_non_utf8_version_output(self, no_optional_binaries):
+        version = MagicMock(returncode=0, stdout=None, stderr=None)
+
+        def fake_run(cmd, **kwargs):
+            raw = b"FreeCAD 1.0 \xff\xfe build\n"
+            if kwargs.get("text") or kwargs.get("encoding"):
+                version.stdout = raw.decode(kwargs.get("encoding") or "utf-8", kwargs.get("errors") or "strict")
+            else:
+                version.stdout = raw
+            return version
+
+        with (
+            patch("doctor.binary_discovery.find_freecadcmd", return_value=FREECADCMD),
+            patch("doctor.subprocess.run", side_effect=fake_run),
+        ):
+            check = _by_name(doctor.run_checks(None))["freecadcmd"]
+        assert check["status"] == "ok"
+        assert "FreeCAD 1.0" in check["detail"]
+
+    def test_non_executable_freecad_cmd_is_not_ok(self, tmp_path, monkeypatch, no_optional_binaries):
+        bad = tmp_path / "freecadcmd"
+        bad.write_text("", encoding="utf-8")
+        bad.chmod(0o644)
+        monkeypatch.setenv("FREECAD_CMD", str(bad))
+        with (
+            patch("binary_discovery.os.path.exists", side_effect=lambda p: p == str(bad)),
+            patch("binary_discovery.shutil.which", return_value=None),
+        ):
+            check = _by_name(doctor.run_checks(None))["freecadcmd"]
+        assert check["status"] == "missing"
+
 
 class TestCli:
+    def test_json_without_doctor_is_an_error(self, capsys):
+        with (
+            patch.object(sys, "argv", ["export.py", "--json"]),
+            patch("export.subprocess") as export_subprocess,
+            patch("export.sys.exit", side_effect=SystemExit) as mock_exit,
+            pytest.raises(SystemExit),
+        ):
+            export_cli.main()
+        export_subprocess.run.assert_not_called()
+        assert mock_exit.call_args.args[0] == 2
+        assert "--doctor" in capsys.readouterr().err
+
     def test_doctor_json_without_config_file(self, tmp_path, monkeypatch, capsys, freecad_present):
         monkeypatch.chdir(tmp_path)
         monkeypatch.delenv("FREECAD_TOOLS_PROJECT_ROOT", raising=False)

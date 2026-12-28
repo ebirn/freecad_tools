@@ -39,7 +39,9 @@ def check_python(version_info=None):
 
 def _freecad_version(path):
     try:
-        result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=60, check=False)
+        result = subprocess.run(
+            [path, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False
+        )
     except (OSError, subprocess.SubprocessError):
         return "version unknown"
     lines = (result.stdout or "").strip().splitlines()
@@ -99,13 +101,34 @@ def check_config(config_path):
     try:
         with open(config_path, encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         return _check("config", "missing", f"parse error in {config_path}: {exc}", "Fix the YAML syntax"), None
     if not isinstance(config, dict) or not isinstance(config.get("export", []), list):
         hint = "Top level must be a mapping with an `export:` list"
         return _check("config", "missing", f"invalid structure in {config_path}", hint), None
     items = [item for item in config.get("export", []) if isinstance(item, dict)]
+    for item in items:
+        error = _slicer_config_error(item.get("slicer"))
+        if error:
+            detail = f"invalid export item {item.get('name', '?')!r} in {config_path}: {error}"
+            return _check("config", "missing", detail, "Fix the slicer section"), None
     return _check("config", "ok", f"{config_path} ({len(items)} export item(s))"), items
+
+
+def _slicer_config_error(slicer):
+    """Same structural rules as fc_export.validate_slicer_config for the fields doctor relies on."""
+    if not slicer:
+        return None
+    if not isinstance(slicer, dict):
+        return "slicer must be a mapping"
+    if slicer.get("enabled", False) and slicer.get("engine") not in ("prusa", "orca"):
+        return "slicer.engine must be one of: prusa, orca"
+    return None
+
+
+def _slicer_runs(slicer):
+    """Mirror fc_export: run after export (run_after_export, default true) and not slicer.dry_run."""
+    return bool(slicer.get("run_after_export", True)) and not slicer.get("dry_run", False)
 
 
 def run_checks(config_path):
@@ -118,15 +141,13 @@ def run_checks(config_path):
     if items is None:
         checks += [check_slicer("prusa"), check_slicer("orca")]
     else:
-        seen = set()
+        slicers = {}  # (engine, binary) -> required by any item
         for item in items:
             slicer = item.get("slicer")
-            if not isinstance(slicer, dict) or not slicer.get("enabled"):
-                continue
-            key = (slicer.get("engine"), slicer.get("binary"))
-            if key not in seen:
-                seen.add(key)
-                checks.append(check_slicer(key[0], override=key[1], required=True))
+            if slicer and slicer.get("enabled", False):
+                key = (slicer["engine"], slicer.get("binary"))
+                slicers[key] = slicers.get(key, False) or _slicer_runs(slicer)
+        checks += [check_slicer(e, override=b, required=req) for (e, b), req in slicers.items()]
     checks.append(config_check)
     return checks
 
