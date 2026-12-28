@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-12-29
+
 ### Added
 
 - `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
