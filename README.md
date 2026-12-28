@@ -232,9 +232,9 @@ Use this when you want a rolling, latest bundle for testing/download.
    - the `nightly` tag points to the commit that the run built (each run moves it)
    - the release is a prerelease, so GitHub never shows it as "Latest": `/releases/latest` links do not
      find it
-6. If moving the tag fails: GitHub refuses to move a tag with the workflow token when the commits since the
-   last nightly change files in `.github/workflows`. Delete the release and tag once
-   (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
+6. If GitHub rejects moving the tag, the log shows its message. Possible causes: a tag ruleset or protected
+   tag, an immutable release, a token without `contents: write`, or commits that change `.github/workflows`.
+   Delete the release and tag once (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
 
 #### Tagged Release Runbook
 

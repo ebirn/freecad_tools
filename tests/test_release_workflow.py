@@ -265,10 +265,70 @@ class TestRollingRelease:
 
         # Then
         assert result.returncode != 0
-        assert "Could not move tag 'nightly'" in result.stderr
-        assert ".github/workflows" in result.stderr
+        assert "GitHub rejected moving tag 'nightly'" in result.stderr
+        assert "fake gh: api -X PATCH failed" in result.stderr
+        assert "Possible causes" in result.stderr
         assert "gh release delete nightly --cleanup-tag" in result.stderr
         assert [c for c in repo.changing_calls() if c[:2] == ["release", "edit"]] == []
+
+    def test_failed_tag_lookup_fails_instead_of_treating_tag_as_absent(self, repo):
+        # Given: the tag exists, but the API lookup fails with an error that is not 404
+        repo.set_state(tags={"nightly": SHA1}, releases={"nightly": {"prerelease": True, "assets": []}})
+
+        # When
+        result = repo.publish(SHA2, fail="api repos/", is_rolling_release=True)
+
+        # Then
+        assert result.returncode != 0
+        assert "fake gh: api repos/ failed" in result.stderr
+        assert repo.state["tags"]["nightly"] == SHA1
+        assert repo.changing_calls() == []
+
+    def test_absent_tag_404_creates_release_at_built_commit(self, repo):
+        # Given: an old release whose tag was deleted, so the lookup answers HTTP 404
+        repo.set_state(releases={"nightly": {"prerelease": False, "assets": []}})
+
+        # When
+        result = repo.publish(SHA2, is_rolling_release=True)
+
+        # Then
+        assert result.returncode == 0, result.stderr
+        assert [c for c in repo.calls if c[:2] == ["release", "edit"]][0][-2:] == ["--target", SHA2]
+
+    def test_concurrency_group_per_repository_and_release(self):
+        # Given / When
+        job = _workflow()["jobs"]["publish-release"]
+
+        # Then
+        assert job["concurrency"]["cancel-in-progress"] is False
+        group = job["concurrency"]["group"]
+        for part in (
+            "github.repository",
+            "inputs.is_rolling_release",
+            "'nightly'",
+            "inputs.release_tag",
+            "github.ref_name",
+        ):
+            assert part in group
+
+
+class TestNewlineInputs:
+    """#61: a newline in an input must not add lines to $GITHUB_ENV."""
+
+    @pytest.mark.parametrize("field", ["bundle_name", "release_tag"])
+    def test_newline_in_input_fails_before_release_changes(self, repo, field):
+        # Given
+        repo.set_state(tags={"v1.0.0": SHA1})
+        inputs = {"release_tag": "v1.0.0", field: "demo\nIS_ROLLING=true\nX="}
+
+        # When
+        result = repo.publish(SHA2, **inputs)
+
+        # Then
+        assert result.returncode != 0
+        assert f"{field} must not contain a newline" in result.stderr
+        assert repo.state["tags"]["v1.0.0"] == SHA1
+        assert repo.changing_calls() == []
 
 
 class TestVersionedRelease:

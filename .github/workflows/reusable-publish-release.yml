@@ -135,6 +135,12 @@ jobs:
     needs: validate-export-config
     # A dry run has no export artifact to publish and must not change the release.
     if: ${{ inputs.dry_run != true }}
+    # Two runs for the same release must not interleave their tag, notes and asset changes.
+    concurrency:
+      group: >-
+        publish-release-${{ github.repository }}-${{
+        inputs.is_rolling_release && 'nightly' || inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -156,8 +162,18 @@ jobs:
         env:
           IS_ROLLING: ${{ inputs.is_rolling_release }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          BUNDLE_NAME: ${{ inputs.bundle_name }}
         run: |
           set -euo pipefail
+          # These values go to $GITHUB_ENV, where a newline would start a new variable.
+          for input in release_tag bundle_name; do
+            value="$RELEASE_TAG_INPUT"
+            [[ "$input" == bundle_name ]] && value="$BUNDLE_NAME"
+            if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "Input ${input} must not contain a newline" >&2
+              exit 1
+            fi
+          done
           is_rolling="$IS_ROLLING"
           release_tag="$RELEASE_TAG_INPUT"
 
@@ -275,21 +291,25 @@ jobs:
           release_args=()
           if [[ "$IS_ROLLING" == "true" ]]; then
             release_args=(--prerelease)
-            # GitHub does not move the tag of an existing release: move it to the built commit
-            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            # GitHub does not move the tag of an existing release: move it to the built commit.
+            # Only HTTP 404 means "no tag"; any other lookup error must not skip the move.
+            if lookup_error="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>&1 >/dev/null)"; then
               if ! gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
                 -f "sha=${GITHUB_SHA}" -F force=true >/dev/null; then
                 {
-                  echo "Could not move tag '${RELEASE_TAG}' to ${GITHUB_SHA}."
-                  echo "GitHub refuses this with the workflow token when the commits since the last"
-                  echo "'${RELEASE_TAG}' change files in .github/workflows."
-                  echo "Fix: delete the release and its tag once, then run this workflow again:"
+                  echo "GitHub rejected moving tag '${RELEASE_TAG}' to ${GITHUB_SHA} (its message is above)."
+                  echo "Possible causes: a tag ruleset or protected tag, an immutable release, a token without"
+                  echo "contents: write, or commits since the last '${RELEASE_TAG}' that change .github/workflows."
+                  echo "Recovery: delete the release and its tag once, then run this workflow again:"
                   echo "  gh release delete ${RELEASE_TAG} --cleanup-tag --yes --repo ${GITHUB_REPOSITORY}"
                 } >&2
                 exit 1
               fi
-            else
+            elif [[ "$lookup_error" == *"HTTP 404"* ]]; then
               release_args+=(--target "$GITHUB_SHA")
+            else
+              printf 'Could not look up tag %s:\n%s\n' "$RELEASE_TAG" "$lookup_error" >&2
+              exit 1
             fi
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
