@@ -46,7 +46,15 @@ def _readme_export_configs():
 
 
 def _git_tags():
-    """Tags of this repository; empty in a shallow CI clone (actions/checkout default)."""
+    """Tags of this repository; empty in a shallow clone (actions/checkout default).
+
+    A shallow checkout of a tag holds only that tag, so its tag list is not complete either.
+    """
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if shallow == "true":
+        return set()
     out = subprocess.run(["git", "tag"], cwd=ROOT, capture_output=True, text=True, check=False).stdout
     return set(out.split())
 
