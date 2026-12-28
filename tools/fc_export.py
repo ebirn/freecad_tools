@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import shutil
 import subprocess
@@ -24,6 +25,12 @@ except ImportError:
         import git_utils
     except ImportError:
         git_utils = None
+
+# tools/ is on sys.path after the git_utils import above; the fallback covers `import tools.fc_export`
+try:
+    import binary_discovery
+except ImportError:
+    from tools import binary_discovery
 
 
 def parse_args():
@@ -408,35 +415,8 @@ def validate_slicer_config(export_item):
 def _resolve_slicer_binary(slicer_config):
     """Resolve slicer executable name/path for selected engine."""
     engine = slicer_config.get("engine")
-    binary_override = slicer_config.get("binary")
-    if binary_override:
-        return binary_override
-
-    if engine == "prusa":
-        candidates = [
-            "prusa-slicer",
-            "PrusaSlicer",
-            "/Applications/Original Prusa Drivers/PrusaSlicer.app/Contents/MacOS/PrusaSlicer",
-            "/Applications/PrusaSlicer.app/Contents/MacOS/PrusaSlicer",
-        ]
-    else:
-        candidates = [
-            "orca-slicer",
-            "OrcaSlicer",
-            "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
-        ]
-
-    for candidate in candidates:
-        if os.path.isabs(candidate):
-            if os.path.exists(candidate):
-                return candidate
-            continue
-
-        resolved = shutil.which(candidate)
-        if resolved:
-            return resolved
-
-    return candidates[0]
+    found = binary_discovery.find_slicer_binary(engine, binary_override=slicer_config.get("binary"))
+    return found or binary_discovery.slicer_search_paths(engine)[0]
 
 
 def _format_slicer_output_name(template, export_name, engine):
@@ -864,7 +844,8 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
         techdraw_pdf_pending = None
 
     bom_config = item.get("bom")
-    if bom_config and task_plan["run_techdraw"]:
+    # BOM extraction needs no GUI: write it for every item with bom, except in screenshots-only mode
+    if bom_config and not screenshots_only:
         bom_configs = [bom_config] if isinstance(bom_config, dict) else bom_config
 
         for i, single_bom_config in enumerate(bom_configs):
@@ -1081,7 +1062,8 @@ def build_shared_gui_job(item, export_name, source, project_root, resolved_bodie
         "techdraw": {
             "enabled": techdraw_enabled,
             "pages": resolve_techdraw_pages(item),
-            "temp_dir": os.path.join(project_root, "test_output", "_gui_pages", export_name),
+            # Removed in main() after the merge, so no page PDFs stay behind
+            "temp_dir": tempfile.mkdtemp(prefix=f"gui_pages_{export_name}_") if techdraw_enabled else None,
             "output_dir": techdraw_cfg.get("output_dir", "docs"),
         },
         "screenshots": {
@@ -1177,19 +1159,8 @@ except ImportError as e:
     # Try to find FreeCAD Python interpreter
     freecad_interpreter = None
 
-    # Common FreeCAD Python interpreter locations
-    interpreter_paths = [
-        "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd",
-        "/opt/freecad/usr/bin/freecadcmd",
-        "/opt/freecad/bin/freecadcmd",
-        "/usr/bin/freecadcmd",
-        "/usr/local/bin/freecadcmd",
-    ]
-
-    # PATH fallback for Linux/container installations
-    path_freecadcmd = shutil.which("freecadcmd")
-    if path_freecadcmd and path_freecadcmd not in interpreter_paths:
-        interpreter_paths.append(path_freecadcmd)
+    # $FREECAD_CMD, then common install locations, then PATH (see binary_discovery.py)
+    interpreter_paths = binary_discovery.freecadcmd_search_paths()
 
     for path in interpreter_paths:
         logger.debug(f"Checking for FreeCAD interpreter at: {path}")
@@ -1367,6 +1338,78 @@ def resolve_object_identifier(doc, identifier):
     return None, None, None
 
 
+def has_shape(obj):
+    """True if obj has a non-null shape. A null Part.TopoShape is truthy, so check isNull()."""
+    shape = getattr(obj, "Shape", None)
+    return shape is not None and not shape.isNull()
+
+
+def find_unresolved_names(doc, names, need_shape=False):
+    """Return a problem string for each name that does not resolve in doc (or has no shape)."""
+    problems = []
+    for name in names:
+        obj, _, _ = resolve_object_identifier(doc, name)
+        if obj is None:
+            problems.append(f"'{name}' not found")
+        elif need_shape and not has_shape(obj):
+            problems.append(f"'{name}' has no shape")
+    return problems
+
+
+def find_missing_typed(doc, names, type_id):
+    """Return a problem string for each name with no object of type_id (matched by Name or Label, like the export)."""
+    return [
+        f"'{name}' not found (no {type_id} with that Name or Label)"
+        for name in names
+        if not any(
+            getattr(obj, "TypeId", "") == type_id and name in (obj.Name, getattr(obj, "Label", None))
+            for obj in doc.Objects
+        )
+    ]
+
+
+def find_missing_bom_assembly(doc, assembly_name):
+    """Return a problem list if no Assembly::BomObject matches assembly_name, as extract_bom_from_assembly does."""
+    for obj in doc.Objects:
+        if "BomObject" in str(getattr(obj, "TypeId", "")):
+            parent = getattr(obj, "Parent", None)
+            names = (
+                obj.Name,
+                getattr(obj, "Label", None),
+                getattr(parent, "Name", None),
+                getattr(parent, "Label", None),
+            )
+            if assembly_name in names:
+                return []
+    return [f"'{assembly_name}' not found (no Assembly::BomObject in or named like that assembly)"]
+
+
+def remove_stale_output(output_path):
+    """Remove an output file of a failed item, so that no 3MF from an earlier run is left behind."""
+    if output_path and os.path.exists(output_path):
+        os.remove(output_path)
+        logger.warning(f"Removed stale output of the failed item: {os.path.abspath(output_path)}")
+
+
+def list_available_bodies(doc):
+    """List 'Label (Name)' of the body-like objects in doc, for error messages."""
+    return [
+        f"{obj.Label} ({obj.Name})"
+        for obj in doc.Objects
+        if str(getattr(obj, "TypeId", "")) == "PartDesign::Body" or str(getattr(obj, "TypeId", "")).startswith("Part::")
+    ]
+
+
+def report_missing_bodies(doc, body_ids, export_name):
+    """Log an error for every body that cannot be exported. Returns True when all bodies are usable."""
+    problems = find_unresolved_names(doc, body_ids, need_shape=True)
+    for problem in problems:
+        logger.error(f"Export item '{export_name}': body {problem} in '{doc.FileName}'")
+    if problems:
+        logger.error(f"Available bodies: {', '.join(list_available_bodies(doc)) or '(none)'}")
+    return not problems
+
+
 def find_exportable_bodies(doc):
     """
     Find all bodies in a FreeCAD document that have ExportTo3MF property set to True.
@@ -1454,7 +1497,7 @@ def get_body_export_properties(obj):
                 # FreeCAD.Rotation has .Axis (Vector) and .Angle (degrees)
                 try:
                     axis = rotation_obj.Axis
-                    angle_deg = rotation_obj.Angle
+                    angle_deg = math.degrees(rotation_obj.Angle)  # FreeCAD gives Rotation.Angle in radians
                     # Convert FreeCAD Vector to list
                     axis_list = [axis.x, axis.y, axis.z]
                     props["rotation"] = {
@@ -1469,7 +1512,7 @@ def get_body_export_properties(obj):
                 rotation_obj = obj.getPropertyByName("ExportRotation")
                 if rotation_obj is not None:
                     axis = rotation_obj.Axis
-                    angle_deg = rotation_obj.Angle
+                    angle_deg = math.degrees(rotation_obj.Angle)  # FreeCAD gives Rotation.Angle in radians
                     axis_list = [axis.x, axis.y, axis.z]
                     props["rotation"] = {
                         "axis": axis_list,
@@ -1576,6 +1619,21 @@ def validate_gui_source_config(item):
             return False, f"Export item '{name}': screenshot_source 'config' requires non-empty screenshots.bodies"
 
     return True, None
+
+
+def validate_plate_config(item):
+    """Validate the optional plate setting: plate.size is [x, y], two positive numbers in mm."""
+    plate = item.get("plate")
+    if plate is None:
+        return True, None
+    size = plate.get("size") if isinstance(plate, dict) else None
+    if (
+        isinstance(size, list)
+        and len(size) == 2
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in size)
+    ):
+        return True, None
+    return False, f"Export item '{item.get('name', 'unnamed')}': plate.size must be [x, y] in mm (two positive numbers)"
 
 
 def parse_body_specs(bodies_config):
@@ -1820,6 +1878,11 @@ def load_config():
                     logger.debug(f"Resolved {field} '{item[field]}' to: {resolved}")
                 item[field] = resolved
 
+        # Fill default output paths here so output_root applies to them like to explicit paths
+        export_name = item.get("name", "export")
+        if not item.get("output"):
+            item["output"] = f"prints/{export_name}.3mf"
+
         for field in ["output", "stl_output_dir"]:
             if field in item and item[field]:
                 resolved = resolve_relative_path(item[field], output_root_base)
@@ -1830,24 +1893,42 @@ def load_config():
         # Resolve nested paths in techdraw section
         if "techdraw" in item and isinstance(item["techdraw"], dict):
             td = item["techdraw"]
+            if td and not td.get("output_dir"):
+                td["output_dir"] = "docs"
             if "output_dir" in td and td["output_dir"]:
                 resolved = resolve_relative_path(td["output_dir"], output_root_base)
                 if resolved != td["output_dir"]:
                     logger.debug(f"Resolved techdraw.output_dir '{td['output_dir']}' to: {resolved}")
                 td["output_dir"] = resolved
 
-        # Resolve nested paths in bom section
-        if "bom" in item and isinstance(item["bom"], dict):
-            bom = item["bom"]
-            if "output" in bom and bom["output"]:
-                resolved = resolve_relative_path(bom["output"], output_root_base)
-                if resolved != bom["output"]:
-                    logger.debug(f"Resolved bom.output '{bom['output']}' to: {resolved}")
-                bom["output"] = resolved
+        # Resolve nested paths in bom section (one mapping or a list of mappings)
+        bom_cfg = item.get("bom")
+        if isinstance(bom_cfg, dict):
+            bom_list = [bom_cfg] if bom_cfg else []
+        elif isinstance(bom_cfg, list) and all(isinstance(b, dict) for b in bom_cfg):
+            bom_list = bom_cfg
+        elif not bom_cfg:
+            bom_list = []
+        else:
+            logger.error(f"Export item '{export_name}': 'bom' must be a mapping or a list of mappings, got {bom_cfg!r}")
+            sys.exit(1)
+        for bom in bom_list:
+            if not bom.get("output"):
+                bom["output"] = f"docs/{export_name}_bom.csv"
+            resolved = resolve_relative_path(bom["output"], output_root_base)
+            if resolved != bom["output"]:
+                logger.debug(f"Resolved bom.output '{bom['output']}' to: {resolved}")
+            bom["output"] = resolved
 
         # Resolve nested paths in screenshots section
+        if item.get("screenshots") is True:
+            item["screenshots"] = {"enabled": True}
+            # The short form needs no screenshot_source; keep the runtime default so validation passes
+            item.setdefault("screenshot_source", SCREENSHOT_SOURCE_EXPORT)
         screenshot_cfg = item.get("screenshots")
         if screenshot_cfg and isinstance(screenshot_cfg, dict):
+            if not screenshot_cfg.get("output_dir"):
+                screenshot_cfg["output_dir"] = "prints/images"
             if "output_dir" in screenshot_cfg and screenshot_cfg["output_dir"]:
                 resolved = resolve_relative_path(screenshot_cfg["output_dir"], output_root_base)
                 if resolved != screenshot_cfg["output_dir"]:
@@ -1894,60 +1975,247 @@ def load_config():
             logger.error(gui_error)
             sys.exit(1)
 
+        plate_valid, plate_error = validate_plate_config(item)
+        if not plate_valid:
+            logger.error(plate_error)
+            sys.exit(1)
+
     return result
 
 
-def export_bodies(doc, bodies, output_path):
+def bodies_from_properties(doc):
+    """Build body specs from bodies with ExportTo3MF=True, one spec per ExportCount copy."""
+    exportable_bodies = find_exportable_bodies(doc)
+    if not exportable_bodies:
+        logger.warning("No bodies with ExportTo3MF=True found in document. Nothing to export.")
+        return []
+    # Build body specs from properties, including count and rotation
+    bodies = []
+    for body_obj in exportable_bodies:
+        body_name = body_obj.Name
+        props = get_body_export_properties(body_obj)
+
+        # If count > 1, add multiple entries
+        for copy_idx in range(props["count"]):
+            body_spec = {
+                "body": body_name,
+            }
+            if props["rotation"]:
+                body_spec["rotation"] = props["rotation"]
+            if props["position"]:
+                body_spec["position"] = props["position"]
+            # Add copy suffix if count > 1
+            if props["count"] > 1:
+                body_spec["_copy"] = copy_idx + 1
+            bodies.append(body_spec)
+    return bodies
+
+
+def plate_placement(rotation, position):
+    """FreeCAD placement equal to lib3mf_utils.create_euler_transform for the same rotation and position.
+
+    Euler [x, y, z] there is R = Rz * Ry * Rx, which is FreeCAD.Rotation(yaw=z, pitch=y, roll=x).
+    """
+    if isinstance(rotation, dict):
+        rot = FreeCAD.Rotation(FreeCAD.Vector(*rotation["axis"]), rotation["angle"])
+    elif rotation:
+        rot = FreeCAD.Rotation(rotation[2], rotation[1], rotation[0])
+    else:
+        rot = FreeCAD.Rotation()
+    return FreeCAD.Placement(FreeCAD.Vector(*(position or [0, 0, 0])), rot)
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def transform_value_problem(body_id, rotation, position):
+    """Return a config error if rotation or position holds a value that is not a number, else None."""
+    if isinstance(rotation, dict):
+        rotation_values = [*rotation.get("axis", []), rotation.get("angle")]
+    else:
+        rotation_values = list(rotation or [])
+    if not all(_is_number(v) for v in rotation_values):
+        return f"body '{body_id}': rotation values must be numbers, got {rotation!r}"
+    if not all(_is_number(v) for v in position or []):
+        return f"body '{body_id}': position values must be numbers, got {position!r}"
+    return None
+
+
+def format_volume(volume):
+    """Show small volumes with significant digits, so a value above the threshold never prints as 0.00."""
+    return f"{volume:.2f}" if volume >= 0.01 else f"{volume:.3g}"
+
+
+def plate_part_shapes(doc, bodies):
+    """Return [(part_name, shape)]: each body's shape moved like its build item in the 3MF file."""
+    parts = []
+    seen = {}
+    for body_id, rotation, position in parse_body_specs(bodies):
+        obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
+        if obj is None or not has_shape(obj) or transform_value_problem(body_id, rotation, position):
+            continue  # reported by the body name check or by check_plate
+        seen[obj_name] = seen.get(obj_name, 0) + 1
+        part = obj_label if seen[obj_name] == 1 else f"{obj_label} #{seen[obj_name]}"
+        # The STL holds the shape in document coordinates; the 3MF transform is applied on top of that.
+        shape = obj.Shape.copy()
+        shape.Placement = plate_placement(rotation, position).multiply(shape.Placement)
+        parts.append((part, shape))
+    return parts
+
+
+def bed_problems(part, bbox, size):
+    """Return a problem string for each bed edge that the part's XY bounding box crosses."""
+    over = {
+        "X min": -bbox.XMin,
+        "X max": bbox.XMax - size[0],
+        "Y min": -bbox.YMin,
+        "Y max": bbox.YMax - size[1],
+    }
+    return [
+        f"part '{part}' is {dist:.2f} mm over the bed edge at {edge} (bed {size[0]} x {size[1]} mm)"
+        for edge, dist in over.items()
+        if dist > 1e-6
+    ]
+
+
+def check_plate(doc, bodies, size):
+    """Check that all parts lie on the bed and that no two parts share volume. Returns problem strings."""
+    problems = [p for spec in parse_body_specs(bodies) if (p := transform_value_problem(*spec))]
+    parts = plate_part_shapes(doc, bodies)
+    for part, shape in parts:
+        problems += bed_problems(part, shape.BoundBox, size)
+    for i, (part_a, shape_a) in enumerate(parts):
+        for part_b, shape_b in parts[i + 1 :]:
+            # Bounding boxes only skip pairs that cannot touch; nested parts can have overlapping boxes.
+            if not shape_a.BoundBox.intersect(shape_b.BoundBox):
+                continue
+            volume = shape_a.common(shape_b).Volume
+            if volume > 1e-3:
+                problems.append(f"parts '{part_a}' and '{part_b}' overlap: shared volume {format_volume(volume)} mm³")
+    return problems
+
+
+def corrupt_fcstd_message(source, error):
+    """Error text for an FCStd file that FreeCAD cannot open."""
+    return f"cannot open '{source}': the file is corrupt or not a readable FCStd file ({error})"
+
+
+def check_fcstd_readable(source):
+    """Return an error text if source cannot be read or is not an intact zip archive, else None.
+
+    FreeCAD raises only when Document.xml itself is unreadable; a truncated file can load in part,
+    with null shapes. So check the archive with the standard library before FreeCAD opens it.
+    """
+    if not os.access(source, os.R_OK):
+        return f"cannot read '{source}' (permission denied)"
+    try:
+        if not zipfile.is_zipfile(source):
+            return corrupt_fcstd_message(source, "not a complete zip archive")
+        with zipfile.ZipFile(source) as archive:
+            bad_member = archive.testzip()
+    except PermissionError:
+        return f"cannot read '{source}' (permission denied)"
+    except (zipfile.BadZipFile, OSError, EOFError) as e:
+        return corrupt_fcstd_message(source, e)
+    if bad_member:
+        return corrupt_fcstd_message(source, f"damaged member '{bad_member}'")
+    return None
+
+
+def check_item_names(item):
+    """Open the item's source document and return a problem string for each configured name that is missing."""
+    export_name = item.get("name", "export")
+    source = item["source"]
+    unreadable = check_fcstd_readable(source)
+    if unreadable:
+        return [f"Export item '{export_name}': {unreadable}"]
+    try:
+        doc = FreeCAD.open(source)
+    except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+        return [f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}"]
+    try:
+        bodies = body_specs_to_identifiers(item.get("bodies", []))
+        problems = [f"body {p}" for p in find_unresolved_names(doc, bodies, need_shape=True)]
+        if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG:
+            shots = (item.get("screenshots") or {}).get("bodies", [])
+            problems += [f"screenshots.bodies {p}" for p in find_unresolved_names(doc, shots)]
+        pages = resolve_techdraw_pages(item)
+        problems += [f"techdraw.pages {p}" for p in find_missing_typed(doc, pages, "TechDraw::DrawPage")]
+        bom_config = item.get("bom") or []
+        for bom in [bom_config] if isinstance(bom_config, dict) else bom_config:
+            if bom.get("assembly"):
+                problems += [f"bom.assembly {p}" for p in find_missing_bom_assembly(doc, bom["assembly"])]
+            if bom.get("source") == "spreadsheet":
+                sheet = bom.get("spreadsheet_name", "BOM")
+                problems += [
+                    f"bom.spreadsheet_name {p}" for p in find_missing_typed(doc, [sheet], "Spreadsheet::Sheet")
+                ]
+        problems = [f"Export item '{export_name}': {p} in '{source}'" for p in problems]
+        if problems:
+            available = ", ".join(list_available_bodies(doc)) or "(none)"
+            problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+        if item.get("plate"):
+            # check_plate skips bodies that do not resolve; those are reported above.
+            if item.get("_body_source") == BODY_SOURCE_PROPERTIES:
+                plate_bodies = bodies_from_properties(doc)
+            else:
+                plate_bodies = item.get("bodies", [])
+            problems += [
+                f"Export item '{export_name}': {p}" for p in check_plate(doc, plate_bodies, item["plate"]["size"])
+            ]
+        return problems
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
+def export_bodies(doc, bodies, output_path, export_name=""):
     logger.debug(f"Available objects in document: {[obj.Name for obj in doc.Objects]}")
+    body_ids = body_specs_to_identifiers(bodies)
+    if not body_ids:
+        logger.error(f"No objects exported from '{output_path}'.")
+        return False
+    if not report_missing_bodies(doc, body_ids, export_name):
+        remove_stale_output(output_path)
+        return False
     output_dir = os.path.dirname(output_path)
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
-    exported_any = False
-    for body_name in bodies:
-        obj = doc.getObject(body_name)
-        if obj is None:
-            logger.warning(f"Object '{body_name}' not found in document. Skipping.")
-            continue
-        if hasattr(obj, "Shape") and obj.Shape:
-            # Get the label (user-friendly name) of the body
-            body_label = obj.Label if hasattr(obj, "Label") else body_name
-            logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
-            try:
-                # Calculate tessellation tolerance based on object size
-                # For small parts, we need finer tolerance for better quality
-                bbox = obj.Shape.BoundBox
-                max_dimension = max(bbox.XLength, bbox.YLength, bbox.ZLength)
-                # Use 0.1% of the largest dimension as tolerance (minimum 0.001mm)
-                tessellation_tolerance = max(0.001, max_dimension * 0.001)
-                logger.debug(
-                    f"Object size: {max_dimension:.2f}mm, using tessellation tolerance: {tessellation_tolerance:.4f}mm"
-                )
+    for body_id in body_ids:
+        obj, body_name, body_label = resolve_object_identifier(doc, body_id)
+        logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
+        try:
+            # Calculate tessellation tolerance based on object size
+            # For small parts, we need finer tolerance for better quality
+            bbox = obj.Shape.BoundBox
+            max_dimension = max(bbox.XLength, bbox.YLength, bbox.ZLength)
+            # Use 0.1% of the largest dimension as tolerance (minimum 0.001mm)
+            tessellation_tolerance = max(0.001, max_dimension * 0.001)
+            logger.debug(
+                f"Object size: {max_dimension:.2f}mm, using tessellation tolerance: {tessellation_tolerance:.4f}mm"
+            )
 
-                # Generate filename with body label
-                output_base = str(output_path)
-                if output_base.endswith((".stl", ".3mf")):
-                    output_base = output_base.rsplit(".", 1)[0]
-                # Sanitize label for filename
-                safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in body_label)
-                output_file = f"{output_base}-{safe_label}.stl"
+            # Generate filename with body label
+            output_base = str(output_path)
+            if output_base.endswith((".stl", ".3mf")):
+                output_base = output_base.rsplit(".", 1)[0]
+            # Sanitize label for filename
+            safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in body_label)
+            output_file = f"{output_base}-{safe_label}.stl"
 
-                logger.debug(
-                    f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm"
-                )
-                mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
-                logger.info(f"Mesh created with {len(mesh.Facets)} facets")
+            logger.debug(f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm")
+            mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+            if mesh.CountFacets == 0:
+                raise ValueError("the mesh has 0 facets")
+            logger.info(f"Mesh created with {len(mesh.Facets)} facets")
 
-                # Write mesh to file
-                mesh.write(output_file)
-                logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
-                exported_any = True
-            except Exception as e:
-                logger.error(f"Failed to export '{body_name}': {e}")
-        else:
-            logger.warning(f"Object '{body_name}' has no Shape. Skipping.")
-    if not exported_any:
-        logger.error(f"No objects exported from '{output_path}'.")
-        return False
+            # Write mesh to file
+            mesh.write(output_file)
+            logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
+        except Exception as e:
+            logger.error(f"Export item '{export_name}': failed to export body '{body_id}' from '{doc.FileName}': {e}")
+            remove_stale_output(output_path)
+            return False
     return True
 
 
@@ -2021,6 +2289,9 @@ def export_bodies_to_3mf_with_template(
         # Parse body specifications (can include transforms)
         parsed_bodies = parse_body_specs(bodies)
         logger.debug(f"Parsed {len(parsed_bodies)} body specifications")
+        if not report_missing_bodies(doc, [body_id for body_id, _, _ in parsed_bodies], export_name):
+            remove_stale_output(output_path)
+            return False
 
         # Export bodies to STL files
         stl_files = []
@@ -2028,16 +2299,8 @@ def export_bodies_to_3mf_with_template(
         body_count = {}  # Track duplicate body exports
 
         for body_id, rotation, position in parsed_bodies:
-            # Resolve object by Name or Label
+            # Resolve object by Name or Label (all bodies were checked above)
             obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
-
-            if obj is None:
-                logger.warning(f"Object '{body_id}' not found. Skipping.")
-                continue
-
-            if not (hasattr(obj, "Shape") and obj.Shape):
-                logger.warning(f"Object '{obj_name}' has no Shape. Skipping.")
-                continue
 
             try:
                 # Calculate tessellation tolerance based on object size
@@ -2063,6 +2326,8 @@ def export_bodies_to_3mf_with_template(
 
                 # Export STL
                 mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+                if mesh.CountFacets == 0:
+                    raise ValueError("the mesh has 0 facets")
                 mesh.write(stl_file)
                 logger.info(f"Created STL for '{obj_label}': {len(mesh.Facets)} facets → {stl_filename}.stl")
 
@@ -2084,7 +2349,11 @@ def export_bodies_to_3mf_with_template(
                 logger.debug(f"Body '{obj_label}': rotation={rotation}, position={position}")
 
             except Exception as e:
-                logger.error(f"Failed to create STL for '{obj_name}': {e}")
+                logger.error(
+                    f"Export item '{export_name}': failed to create STL for body '{body_id}' from '{doc.FileName}': {e}"
+                )
+                remove_stale_output(output_path)
+                return False
 
         if not stl_files:
             logger.error("No valid bodies to export to 3MF")
@@ -2246,30 +2515,7 @@ def _find_freecad_gui_binary():
     Returns:
         Path to FreeCAD GUI binary, or None if not found
     """
-    gui_paths = [
-        # macOS
-        "/Applications/FreeCAD.app/Contents/MacOS/FreeCAD",
-        # LinuxServer FreeCAD image
-        "/opt/freecad/AppRun",
-        "/opt/freecad/usr/bin/freecad",
-        # Linux common locations
-        "/usr/bin/freecad",
-        "/usr/local/bin/freecad",
-        "/opt/freecad/bin/freecad",
-        # Snap/Flatpak
-        "/snap/freecad/current/bin/freecad",
-    ]
-
-    # Also check env var override
-    env_path = os.environ.get("FREECAD_GUI_BINARY")
-    if env_path and os.path.exists(env_path):
-        return env_path
-
-    for path in gui_paths:
-        if os.path.exists(path):
-            return path
-
-    return None
+    return binary_discovery.find_freecad_gui_binary()
 
 
 def export_techdraw_to_pdf(doc, pages_to_export, output_path, bom_csv_path=None, instructions_path=None, metadata=None):
@@ -2550,11 +2796,9 @@ def run_screenshot_generation(export_item, project_root):
         ]
 
         env = os.environ.copy()
-        # Keep YAML env vars for compatibility/fallback diagnostics.
-        if os.environ.get("FREECAD_TOOLS_CONFIG"):
-            env["FREECAD_TOOLS_CONFIG"] = os.environ["FREECAD_TOOLS_CONFIG"]
-        elif CONFIG_FILE:
-            env["FREECAD_TOOLS_CONFIG"] = str(CONFIG_FILE)
+        # body_screenshot prefers a YAML config over the JSON one and would re-resolve output_dir
+        # without output_root; drop it so the JSON with the paths from load_config() is used.
+        env.pop("FREECAD_TOOLS_CONFIG", None)
         if project_root:
             env["FREECAD_TOOLS_PROJECT_ROOT"] = str(project_root)
         if export_item.get("name"):
@@ -2842,10 +3086,22 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                     if row_num not in rows:
                         rows[row_num] = {}
                     try:
-                        cell_value = sheet_obj.getContents(cell_addr)
-                        rows[row_num][col_letter] = cell_value
-                    except Exception:
-                        pass
+                        content = sheet_obj.getContents(cell_addr)
+                        # Formulas give their computed value; text cells lose FreeCAD's one leading ' marker
+                        if content.startswith("="):
+                            value = str(sheet_obj.get(cell_addr))
+                            # FreeCAD returns a failed formula as an "ERR: ..." string instead of raising
+                            if value.startswith("ERR:"):
+                                logger.warning(
+                                    f"Spreadsheet '{spreadsheet_name}' cell {cell_addr}: formula error "
+                                    f"'{value.splitlines()[0]}', value left empty"
+                                )
+                                value = ""
+                            rows[row_num][col_letter] = value
+                        else:
+                            rows[row_num][col_letter] = content.removeprefix("'")
+                    except Exception as e:
+                        logger.warning(f"Spreadsheet '{spreadsheet_name}' cell {cell_addr}: cannot read value: {e}")
 
                 # Skip header row (row 1), build BOM from data rows
                 for row_num in sorted(rows.keys()):
@@ -2855,16 +3111,27 @@ def extract_bom_from_spreadsheet(doc, spreadsheet_name=None, custom_fields=None)
                     row = rows[row_num]
                     # Assume: A=Label, B=Quantity, C+=custom fields
                     if "A" in row:
-                        bom_item = {
-                            "label": str(row.get("A", "")),
-                            "quantity": int(row.get("B", "1")),
-                        }
+                        quantity = row.get("B", "1")
+                        try:
+                            quantity = int(quantity)
+                        except ValueError:
+                            try:
+                                quantity = float(quantity)
+                                if not math.isfinite(quantity):
+                                    raise ValueError("not finite")
+                            except ValueError:
+                                quantity = row.get("B", "1")  # keep the text, not the float
+                                logger.warning(
+                                    f"Spreadsheet '{spreadsheet_name}' cell B{row_num}: "
+                                    f"quantity '{quantity}' is not a number, kept as text"
+                                )
+                        bom_item = {"label": row["A"], "quantity": quantity}
 
-                        # Map remaining columns to custom fields
-                        col_letters = ["C", "D", "E", "F", "G", "H", "I", "J"]
+                        # Columns C, D, ... take the custom field names in order
                         for i, field_name in enumerate(custom_fields):
-                            if i < len(col_letters) and col_letters[i] in row:
-                                bom_item[field_name.lower()] = str(row[col_letters[i]])
+                            col_letter = _col_index_to_letter(i + 3)
+                            if col_letter in row:
+                                bom_item[field_name] = row[col_letter]
 
                         bom.append(bom_item)
 
@@ -2964,6 +3231,7 @@ def main():
                 sys.exit(0)
 
             logger.info(f"Found {len(exports)} export(s) in config:")
+            problems = []
             for i, item in enumerate(exports):
                 source = item.get("source")
                 output = item.get("output")
@@ -2972,17 +3240,18 @@ def main():
 
                 logger.info(f"  Export #{i}: {export_name}")
                 logger.info(f"    Source: {source}")
-                if source and not os.path.exists(source):
-                    logger.error(f"    ERROR: Source file does not exist: {source}")
-                    sys.exit(1)
                 logger.info(f"    Output: {output or f'prints/{export_name}.3mf (default)'}")
                 logger.info(f"    Bodies: {bodies if bodies else '(all)'}")
+                if not source or not os.path.exists(source):
+                    problems.append(f"Export item '{export_name}': source file does not exist: {source}")
+                    continue
+                problems.extend(check_item_names(item))
 
-                # Validate bodies if specified
-                if bodies:
-                    for body in bodies:
-                        logger.info(f"      - {body}")
-
+            if problems:
+                for problem in problems:
+                    logger.error(problem)
+                logger.error("Config validation failed. Fix the names above and run again.")
+                sys.exit(1)
             logger.info("\nConfig validation passed. Run without --dry-run to perform export.")
             sys.exit(0)
 
@@ -3061,9 +3330,17 @@ def main():
             sys.exit(1)
 
         log_action(f"Opening document: {source}")
+        open_start = time.time()
+        unreadable = check_fcstd_readable(source)
+        if unreadable:
+            log_failure(f"Export item '{export_name}': {unreadable}")
+            sys.exit(1)
         try:
-            open_start = time.time()
             doc = FreeCAD.open(source)
+        except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+            log_failure(f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}")
+            sys.exit(1)
+        try:
             doc_name = doc.Name  # Save the name before closing
             logger.debug(f"Opened document {doc_name}")
             logger.debug(
@@ -3077,36 +3354,21 @@ def main():
             body_source = item.get("_body_source", BODY_SOURCE_CONFIG)
 
             if body_source == BODY_SOURCE_PROPERTIES:
-                # Find bodies with ExportTo3MF property set to True
-                exportable_bodies = find_exportable_bodies(doc)
-                if not exportable_bodies:
-                    logger.warning("No bodies with ExportTo3MF=True found in document. Nothing to export.")
-                    bodies = []
-                else:
-                    # Build body specs from properties, including count and rotation
-                    bodies = []
-                    for body_obj in exportable_bodies:
-                        body_name = body_obj.Name
-                        props = get_body_export_properties(body_obj)
-
-                        # If count > 1, add multiple entries
-                        for copy_idx in range(props["count"]):
-                            body_spec = {
-                                "body": body_name,
-                            }
-                            if props["rotation"]:
-                                body_spec["rotation"] = props["rotation"]
-                            if props["position"]:
-                                body_spec["position"] = props["position"]
-                            # Add copy suffix if count > 1
-                            if props["count"] > 1:
-                                body_spec["_copy"] = copy_idx + 1
-                            bodies.append(body_spec)
-
+                bodies = bodies_from_properties(doc)
                 log_action(f"Exporting {len(bodies)} bodies from properties (name: {export_name})")
 
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
                 export_start = time.time()
+                if bodies and item.get("plate"):
+                    # Report missing bodies and plate problems of this item together before the exit.
+                    bodies_ok = report_missing_bodies(doc, body_specs_to_identifiers(bodies), export_name)
+                    plate_problems = check_plate(doc, bodies, item["plate"]["size"])
+                    for problem in plate_problems:
+                        log_failure(f"Export item '{export_name}': {problem}")
+                    if plate_problems or not bodies_ok:
+                        remove_stale_output(output)
+                        FreeCAD.closeDocument(doc_name)
+                        sys.exit(1)
                 if bodies:
                     log_action(f"Exporting {len(bodies)} bodies")
                     # Try to resolve template path (uses config value or falls back to default)
@@ -3131,7 +3393,7 @@ def main():
                     else:
                         # Fallback to STL export if no template available
                         log_warning_msg("No template - exporting without template")
-                        success = export_bodies(doc, bodies, output)
+                        success = export_bodies(doc, bodies, output, export_name)
                 else:
                     log_action("Exporting full document")
                     success = export_full_doc(doc, output)
@@ -3229,6 +3491,8 @@ def main():
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
                 else:
                     log_warning_msg(f"TechDraw PDF merge failed for {name}")
+            if job["techdraw"].get("temp_dir"):
+                shutil.rmtree(job["techdraw"]["temp_dir"], ignore_errors=True)
 
     run_stats["total_seconds"] = time.time() - run_start
     log_section("Run Statistics")

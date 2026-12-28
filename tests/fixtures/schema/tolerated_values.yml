@@ -1,0 +1,29 @@
+# Values that load_config and a real run accept (unset, false, or only a warning).
+# test_config_schema.py checks that the schema accepts them too.
+x-defaults: &defaults
+  source: part.FCStd
+export:
+  - <<: *defaults
+    name: 2024
+    body_source:
+    bodies:
+      - Body
+      - rotation: [0, 0, 1]
+      - body: Body
+        rotation: {axis: [0, 0, 1], angle: "90"}
+    template:
+    output:
+    stl_output_dir:
+    keep_stl:
+    techdraw_source:
+    screenshot_source:
+    techdraw: false
+    bom: false
+    slicer: false
+    metadata: false
+    screenshots: false
+macros:
+  generate_variant_configs:
+    parameters:
+      - name: Flag
+        values: true

@@ -1,0 +1,9 @@
+# Pre-v0.3.0 style: bodies list without body_source.
+# Inferred as body_source: config with a deprecation warning.
+export:
+  - name: inferred_config
+    source: part.FCStd
+    bodies:
+      - Body
+      - Body001
+    output: prints/inferred_config.3mf
