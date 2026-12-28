@@ -20,6 +20,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
+try:
+    from tools import printables
+except ImportError:  # run as a script: tools/ is on sys.path
+    import printables
+
 
 def get_config_candidates():
     """Return config auto-discovery candidates in priority order."""
@@ -108,6 +115,11 @@ def parse_args():
         default=None,
         help="Override output base directory for generated files",
     )
+    parser.add_argument(
+        "--printables",
+        action="store_true",
+        help="Build the Printables upload package from existing outputs (config 'printables' section)",
+    )
     return parser.parse_args()
 
 
@@ -160,6 +172,14 @@ def main():
 
     logger.debug(f"PROJECT_ROOT: {PROJECT_ROOT}")
     logger.debug(f"CONFIG_FILE: {CONFIG_FILE}")
+
+    if args.printables:
+        try:
+            printables.build_package(CONFIG_FILE, PROJECT_ROOT, output_root=args.output_root)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            logger.error(f"Printables package failed: {e}")
+            sys.exit(1)
+        sys.exit(0)
 
     # Handle dry-run mode
     if args.dry_run:

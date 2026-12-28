@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `export.py --printables` builds an upload package for Printables.com from a `printables` config section: it
+  stages existing outputs, converts the description Markdown to HTML and text, writes
+  `printables_metadata.json` and a zip archive. Upload stays manual (#16).
+
 ### Fixed
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed

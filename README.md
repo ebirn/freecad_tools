@@ -96,6 +96,9 @@ python3 tools/export.py path/to/config.yml --gui-session run
 # Redirect all generated outputs (prints/docs/images/bom/gcode)
 python3 tools/export.py path/to/config.yml --output-root generated
 
+# Package existing outputs for a manual Printables upload (see "Printables Upload Package")
+python3 tools/export.py path/to/config.yml --printables
+
 # Show help
 python3 tools/export.py --help
 ```
@@ -114,6 +117,7 @@ python3 tools/export.py --help
 | `--screenshots-only` | | Run screenshot tasks only, skip 3MF and TechDraw |
 | `--gui-session MODE` | | GUI batching mode: `item` (default) or `run` (shared GUI session for all queued GUI jobs) |
 | `--output-root PATH` | | Override base output directory for generated files |
+| `--printables` | | Build the Printables upload package from existing outputs, skip export |
 | `--help` | `-h` | Show usage information |
 
 **GUI Session Modes**:
@@ -364,6 +368,48 @@ With this config, files resolve under `generated/`:
 - `generated/docs/Demo.pdf`
 - `generated/docs/images/...`
 - `generated/docs/bom.csv`
+
+### Printables Upload Package
+
+Printables.com has no public upload API. `--printables` prepares everything for a manual upload
+from outputs that already exist (run the export first). It does not run FreeCAD.
+
+```yaml
+printables:
+  title: Moxon Antenna Holder        # required; also names the package
+  summary: Holder for a 2m Moxon     # any other keys are copied to the metadata JSON as-is
+  tags: [antenna, ham-radio]
+  license: CC-BY-4.0
+  description: INSTRUCTIONS.md       # optional; relative to the project root
+  files:                             # required glob patterns, relative to the output root
+    - prints/*.3mf
+    - docs/*.pdf
+    - docs/bom.csv
+    - docs/images/*.png
+  output_dir: printables             # optional (default: printables), relative to the output root
+```
+
+```bash
+python3 tools/export.py .freecad_tools/config.yml               # create the outputs
+python3 tools/export.py .freecad_tools/config.yml --printables  # package them
+```
+
+Result (under the output root):
+- `printables/<title>/files/` - models, PDFs, BOM and other files
+- `printables/<title>/images/` - `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`
+- `printables/<title>/description.html` and `description.txt` - the description file, converted
+  (headings, lists, bold, italic, inline code)
+- `printables/<title>/printables_metadata.json` - your keys plus the staged `files` and `images` lists
+- `printables/<title>.zip` - the same content as one archive
+
+The command fails if a pattern matches no files or two files have the same name.
+
+Manual upload on printables.com:
+1. Click **Upload model**. Drag in the files from `files/` (3MF/STL as model files, PDF and CSV as other files).
+2. Drag in the images from `images/`.
+3. Open `description.html` in a browser, copy the rendered text and paste it into the description field
+   (or paste `description.txt`).
+4. Copy the title, summary, tags and license from `printables_metadata.json`, pick a category, and publish.
 
 ---
 
