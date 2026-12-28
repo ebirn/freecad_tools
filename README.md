@@ -240,7 +240,7 @@ repository needs a `README.md`.
 | `config_path` | `.freecad_tools/config.yml` | Export config, relative to `project_root`. |
 | `project_root` | `.` | Directory in the repository where the export runs. |
 | `gui_session` | `run` | GUI session mode of the export (`item` or `run`). |
-| `dry_run` | `false` | Passed to the export. With `true` the export uploads no artifact and the publish job fails when it downloads it. |
+| `dry_run` | `false` | `true`: check `bundle_paths` and the export config only. Creates or changes no tag, release or asset. |
 | `runner` | `ubuntu-latest` | Runner label. |
 | `container_image` | `ghcr.io/ebirn/freecad_tools:freecad-latest` | Image that runs the export. See [Pinning](#pinning). |
 | `output_root` | `generated` | Output root of the export. All of it goes into the artifact. |
@@ -250,6 +250,7 @@ repository needs a `README.md`.
 | `bundle_name` | `demo-artifacts` | File name of the assets: `<bundle_name>.tar.gz` and `.zip`. A versioned release adds `-<tag>`. |
 | `bundle_paths` | `README.md .freecad_tools/config.yml example.FCStd .github/workflows` | Space-separated repository files or directories in the bundle. Each must exist, or the run fails. The checksums in the release notes cover every file in them. The default suits only the demo project: set your own. |
 | `generated_paths` | `generated` | Space-separated paths of generated files in the bundle, relative to `output_root`. Missing paths are skipped. A path that also exists in the repository is taken from the repository. The default `generated` takes the full export output. |
+| `asset_paths` | `""` | Glob patterns of files to attach to the release as separate assets, next to the two archives. See the notes below. |
 
 #### Pinning
 
@@ -274,6 +275,30 @@ To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of
 An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
 On 2026-12-28 there were images for `v0.5.0` and none for `v0.6.0`.
+
+- `bundle_paths` are required repository files or directories; workflow fails if any path is missing.
+- `generated_paths` are optional generated directories/files included when present.
+- Checksums are generated from `bundle_paths` (every file inside a listed directory, sorted) and published in release notes.
+- `dry_run: true` validates `bundle_paths` and the export config only. It creates or changes no tag, release or asset.
+- `asset_paths` (optional) attaches files directly to the release, next to the two archives. It takes glob
+  patterns separated by spaces or newlines, relative to the repository root, for example
+  `asset_paths: prints/*.3mf docs/*.csv docs/*.pdf`. Patterns can match generated files (from `generated_paths`)
+  and committed files. A pattern without a matching file fails the job before the release changes.
+- Release assets have no folders, and GitHub replaces special characters in asset names (a space becomes `.`).
+  If two selected files, or a file and an archive, get the same asset name, the job fails before the release
+  changes and names both paths.
+- Selected files must be regular files inside the repository: a symlink, an absolute pattern or a pattern with a
+  `..` component fails the job. A file name that keeps no allowed character (for example only non-ASCII letters)
+  fails the job. Asset names are compared without case. `**` is not supported (it acts like `*`).
+- On the rolling `nightly` release with `asset_paths` set, the job deletes every asset that the run did not
+  upload, after all uploads succeeded. This also deletes assets added by hand. Versioned releases and all other
+  releases keep their assets.
+- If the upload fails, the tag and the release notes are already updated, and `--clobber` has already deleted
+  the old asset of each name it replaced. So an asset can be missing until the next successful run, which repairs
+  the release. Only the stale-asset cleanup is skipped completely.
+- A versioned release that you publish again with fewer files keeps its older assets, so its notes then list
+  fewer assets than the release holds.
+- For stable pipelines, pin reusable workflow usage to a tag or commit SHA instead of `@main`.
 
 ### Publishing Runbooks (Operator Guide)
 
@@ -301,6 +326,12 @@ Use this when you want a rolling, latest bundle for testing/download.
 5. Open the `nightly` release and confirm assets:
    - `<bundle>.tar.gz`, `<bundle>.zip`
    - notes include checksum block
+   - the `nightly` tag points to the commit that the run built (each run moves it)
+   - the release is a prerelease, so GitHub never shows it as "Latest": `/releases/latest` links do not
+     find it
+6. If GitHub rejects moving the tag, the log shows its message. Possible causes: a tag ruleset or protected
+   tag, an immutable release, a token without `contents: write`, or commits that change `.github/workflows`.
+   Delete the release and tag once (`gh release delete nightly --cleanup-tag --yes`), then run the workflow again.
 
 #### Tagged Release Runbook
 
