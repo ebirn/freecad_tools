@@ -8,6 +8,7 @@ Tests requiring FreeCAD are skipped when FreeCAD is not available
 using pytest.mark.skipif.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -240,6 +241,52 @@ class TestBOMExtractionIntegration:
 
         finally:
             FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_extract_bom_from_spreadsheet_real(self, tmp_path):
+        """Text, decimal and formula cells from a saved and reopened sheet give their values."""
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("SheetDoc")
+        path = str(tmp_path / "sheet.FCStd")
+        sheet = doc.addObject("Spreadsheet::Sheet", "BOM")
+        for addr, content in {
+            "A1": "Part",
+            "B1": "Quantity",
+            "C1": "Material",
+            "A2": "Boom front piece",
+            "B2": "1",
+            "C2": "PVC",
+            "A3": "Coax, m",
+            "B3": "1.5",
+            "C3": "RG-316",
+            "A4": "ClipCross",
+            "B4": "=B2 * 4",
+            "C4": "=C2",
+            "A5": "Tape",
+            "B5": "as needed",
+            "A6": "Broken",
+            "B6": "=1/0",
+            "C6": "=nosuch.x",
+        }.items():
+            sheet.set(addr, content)
+        doc.recompute()
+        doc.saveAs(path)
+        FreeCAD.closeDocument(doc.Name)
+
+        doc = FreeCAD.openDocument(path)
+        try:
+            result = fc_export.extract_bom_from_spreadsheet(doc, custom_fields=["Material"])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        assert result == [
+            {"label": "Boom front piece", "quantity": 1, "Material": "PVC"},
+            {"label": "Coax, m", "quantity": 1.5, "Material": "RG-316"},
+            {"label": "ClipCross", "quantity": 4, "Material": "PVC"},
+            {"label": "Tape", "quantity": "as needed"},
+            {"label": "Broken", "quantity": "", "Material": ""},
+        ]
 
 
 class TestExportFunctionsIntegration:
@@ -619,6 +666,439 @@ class TestSlicerIntegration:
         if not ok:
             pytest.skip("OrcaSlicer executed but slicing failed with local profile/settings constraints")
         assert (output_dir / output_name).exists()
+
+
+class TestOutputRootEndToEnd:
+    """Run tools/export.py and compare the files it writes (#60)."""
+
+    @staticmethod
+    def _run_export(project, config, *args):
+        repo_root = Path(__file__).parent.parent
+        venv_python = repo_root / ".venv" / "bin" / "python"
+        if not venv_python.exists():
+            pytest.skip(f"Project venv with lib3mf not found at {venv_python}")
+        project.mkdir()
+        (project / "config.yml").write_text(config, encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        result = subprocess.run(
+            [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        # fc_export.log is the run log in the working directory, not an export output
+        return sorted(
+            str(p.relative_to(project))
+            for p in project.rglob("*")
+            if p.is_file() and p.name not in ("config.yml", "fc_export.log")
+        )
+
+    @skip_if_no_freecad
+    def test_output_root_holds_every_output_in_both_session_modes(self, tmp_path, example_fcstd_file):
+        src = str(example_fcstd_file)
+        config = (
+            "export:\n"
+            # The README example "Generate Bill of Materials": bom without techdraw
+            f"  - {{name: Antenna, source: {src}, bodies: [Body], output: prints/Antenna.3mf,\n"
+            "     bom: {source: auto, output: docs/Antenna_BOM.csv, fields: [material]}}\n"
+            f"  - {{name: Multi, source: {src}, bodies: [Body001],\n"
+            "     bom: [{source: parts, output: docs/parts.csv}, {source: parts}]}\n"
+            f"  - {{name: NoPaths, source: {src}, bodies: [Body]}}\n"
+        )
+        expected = [
+            "docs/Antenna_BOM.csv",
+            "docs/Multi_bom.csv",
+            "docs/parts.csv",
+            "prints/Antenna.3mf",
+            "prints/Multi.3mf",
+            "prints/NoPaths.3mf",
+        ]
+        plain = self._run_export(tmp_path / "plain", config)
+        assert plain == expected
+
+        for mode in ("item", "run"):
+            files = self._run_export(tmp_path / mode, config, "--output-root", "generated", "--gui-session", mode)
+            assert files == [f"generated/{f}" for f in expected], mode
+
+    @skip_if_no_freecad
+    def test_output_root_holds_screenshots_and_techdraw(self, tmp_path, example_fcstd_file):
+        """GUI outputs land below the output root; run mode leaves no TechDraw page PDFs behind."""
+        import glob
+        import tempfile
+
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        shots = (
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
+        )
+        drawing = (
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        pages_pattern = os.path.join(tempfile.gettempdir(), "gui_pages_Drawing_*")
+        pages_before = set(glob.glob(pages_pattern))
+
+        item_files = self._run_export(tmp_path / "item", "export:\n" + shots + drawing, "--output-root", "generated")
+        assert item_files == [
+            "generated/docs/Drawing.pdf",
+            "generated/docs/images/Sphere_isometric.png",
+            "generated/prints/Drawing.3mf",
+            "generated/prints/Shots.3mf",
+        ]
+
+        # Run mode without the screenshot item: in run mode a screenshot job fails with "Cannot access GUI
+        # view" and can end the shared GUI session before the TechDraw job (also on main)
+        run_files = self._run_export(
+            tmp_path / "run", "export:\n" + drawing, "--output-root", "generated", "--gui-session", "run"
+        )
+        assert run_files == ["generated/docs/Drawing.pdf", "generated/prints/Drawing.3mf"]
+        assert set(glob.glob(pages_pattern)) == pages_before
+
+
+class TestMissingBodyIntegration:
+    """A wrong body name fails the export and the dry run with real FreeCAD (#62)."""
+
+    def _export(self, example_fcstd_file, bodies, output):
+        import FreeCAD
+
+        doc = FreeCAD.open(str(example_fcstd_file))
+        try:
+            return fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="plate")
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_export_with_correct_names_writes_3mf(self, example_fcstd_file, tmp_path):
+        output = tmp_path / "plate.3mf"
+        assert self._export(example_fcstd_file, ["Body", "Sphere"], output) is True
+        assert output.exists()
+
+    @skip_if_no_freecad
+    def test_export_with_wrong_name_fails_without_3mf(self, example_fcstd_file, tmp_path):
+        output = tmp_path / "plate.3mf"
+        with patch("fc_export.logger.error") as mock_error:
+            assert self._export(example_fcstd_file, ["Body", "Typo"], output) is False
+        assert not output.exists()
+        text = "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+        assert "Typo" in text and "example.FCStd" in text
+
+    def _dry_run(self, exports):
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_exit, "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+    @skip_if_no_freecad
+    def test_empty_body_fails_export_and_dry_run(self, tmp_path):
+        """A real empty PartDesign::Body has a truthy null shape; it must fail like a missing body."""
+        import FreeCAD
+        import Part
+
+        source = tmp_path / "empty_body.FCStd"
+        output = tmp_path / "plate.3mf"
+        output.write_text("stale 3mf from an earlier run", encoding="utf-8")
+        doc = FreeCAD.newDocument("EmptyBody")
+        try:
+            doc.addObject("PartDesign::Body", "Empty")
+            doc.addObject("Part::Feature", "Box").Shape = Part.makeBox(10, 10, 10)
+            doc.recompute()
+            assert doc.getObject("Empty").Shape.isNull()
+            doc.saveAs(str(source))
+            with patch("fc_export.logger.error") as mock_error:
+                ok = fc_export.export_bodies_to_3mf_with_template(doc, ["Box", "Empty"], str(output), export_name="p")
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert ok is False
+        assert not output.exists()  # the stale file of this item is removed
+        assert "'Empty' has no shape" in "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+        mock_exit, text = self._dry_run([{"name": "p", "source": str(source), "bodies": ["Box", "Empty"]}])
+        mock_exit.assert_called_once_with(1)
+        assert "'Empty' has no shape" in text
+
+    @skip_if_no_freecad
+    def test_dry_run_correct_names_passes(self, example_fcstd_file):
+        exports = [{"name": "ok", "source": str(example_fcstd_file), "bodies": ["Body", "Sphere"]}]
+        mock_exit, text = self._dry_run(exports)
+        mock_exit.assert_called_once_with(0)
+        assert text == ""
+
+    @skip_if_no_freecad
+    def test_dry_run_wrong_names_fails(self, example_fcstd_file):
+        exports = [
+            {"name": "one", "source": str(example_fcstd_file), "bodies": ["Body", "TypoOne"]},
+            {"name": "two", "source": str(example_fcstd_file), "bodies": ["TypoTwo"]},
+        ]
+        mock_exit, text = self._dry_run(exports)
+        mock_exit.assert_called_once_with(1)
+        assert "TypoOne" in text and "TypoTwo" in text
+        assert "Cube (Body)" in text  # available bodies listed
+
+
+class TestCorruptFcstdIntegration:
+    """Real FreeCAD on a truncated FCStd fixture gives a specific error and exit 1 (#54)."""
+
+    CORRUPT = Path(__file__).parent / "corrupt_truncated.FCStd"
+
+    def _main(self, dry_run, source=None):
+        exports = [{"name": "broken", "source": str(source or self.CORRUPT), "bodies": ["Body", "Body001"]}]
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.logger.exception") as mock_exception,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        mock_exception.assert_not_called()
+        return "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+    @skip_if_no_freecad
+    def test_export_reports_corrupt_file(self):
+        text = self._main(dry_run=False)
+        assert "corrupt" in text and "corrupt_truncated.FCStd" in text
+
+    @skip_if_no_freecad
+    def test_dry_run_reports_corrupt_file(self):
+        text = self._main(dry_run=True)
+        assert "corrupt" in text and "corrupt_truncated.FCStd" in text
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_partly_loadable_truncated_file_is_reported(self, example_fcstd_file, tmp_path, dry_run):
+        """FreeCAD loads an 8300-byte cut of example.FCStd in part, without raising."""
+        source = tmp_path / "cut8300.FCStd"
+        source.write_bytes(example_fcstd_file.read_bytes()[:8300])
+        text = self._main(dry_run=dry_run, source=source)
+        assert "corrupt" in text and "cut8300.FCStd" in text
+
+
+def _read_3mf_bboxes(path):
+    """Return {object name: (xmin, xmax, ymin, ymax, zmin, zmax)} of the build items in a 3MF file."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    with zipfile.ZipFile(path) as archive:
+        root = ET.fromstring(archive.read("3D/3dmodel.model"))
+    objects = {}
+    for obj in root.findall("m:resources/m:object", ns):
+        verts = [
+            [float(v.get(axis)) for axis in ("x", "y", "z")] for v in obj.findall("m:mesh/m:vertices/m:vertex", ns)
+        ]
+        objects[obj.get("id")] = (obj.get("name"), verts)
+    result = {}
+    for item in root.findall("m:build/m:item", ns):
+        name, verts = objects[item.get("objectid")]
+        m = [float(v) for v in item.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()]
+        # 3MF row-vector convention: p' = p * M, with M rows m[0:3], m[3:6], m[6:9] and translation m[9:12]
+        moved = [[p[0] * m[j] + p[1] * m[3 + j] + p[2] * m[6 + j] + m[9 + j] for j in range(3)] for p in verts]
+        result[name] = tuple(f(c[k] for c in moved) for k in range(3) for f in (min, max))
+    return result
+
+
+class TestPlateCheckIntegration:
+    """Bed and overlap checks with real FreeCAD shapes, and equality with the 3MF transforms (#64)."""
+
+    @staticmethod
+    def _part(doc, name, shape):
+        obj = doc.addObject("Part::Feature", name)
+        obj.Shape = shape
+        return obj
+
+    @staticmethod
+    def _l_shape(x, y, arm, width):
+        import FreeCAD
+        import Part
+
+        corner = FreeCAD.Vector(x, y, 0)
+        return Part.makeBox(arm, width, 10, corner).fuse(Part.makeBox(width, arm, 10, corner))
+
+    @skip_if_no_freecad
+    def test_overlapping_parts_fail_and_name_both(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateOverlap")
+        try:
+            self._part(doc, "A", Part.makeBox(20, 20, 10))
+            self._part(doc, "B", Part.makeBox(20, 20, 10, FreeCAD.Vector(10, 10, 0)))
+            problems = fc_export.check_plate(doc, ["A", "B"], [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert len(problems) == 1
+        assert "'A'" in problems[0] and "'B'" in problems[0]
+        assert "1000.00 mm³" in problems[0]
+
+    @skip_if_no_freecad
+    def test_nested_l_shapes_with_overlapping_bounding_boxes_pass(self):
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("PlateNested")
+        try:
+            outer = self._part(doc, "Outer", self._l_shape(0, 0, 60, 10))
+            inner = self._part(doc, "Inner", self._l_shape(12, 12, 40, 10))
+            assert outer.Shape.BoundBox.intersect(inner.Shape.BoundBox)
+            assert fc_export.check_plate(doc, ["Outer", "Inner"], [180, 180]) == []
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_part_5mm_over_edge_fails(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateEdge")
+        try:
+            self._part(doc, "Box", Part.makeBox(20, 20, 10))
+            problems = fc_export.check_plate(doc, [{"body": "Box", "position": [165, 10, 0]}], [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert len(problems) == 1
+        assert "'Box'" in problems[0] and "5.00 mm" in problems[0]
+
+    @skip_if_no_freecad
+    def test_repeated_property_bodies_are_checked(self):
+        import FreeCAD
+        import Part
+
+        doc = FreeCAD.newDocument("PlateProps")
+        try:
+            box = self._part(doc, "Box", Part.makeBox(20, 20, 10))
+            box.addProperty("App::PropertyBool", "ExportTo3MF")
+            box.ExportTo3MF = True
+            box.addProperty("App::PropertyInteger", "ExportCount")
+            box.ExportCount = 2
+            problems = fc_export.check_plate(doc, fc_export.bodies_from_properties(doc), [180, 180])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert any("'Box'" in p and "'Box #2'" in p for p in problems)
+
+    @skip_if_no_freecad
+    def test_checked_positions_equal_3mf_positions(self, tmp_path):
+        """Euler and axis+angle: the FreeCAD-side bounding boxes equal the 3MF build item bounding boxes."""
+        import FreeCAD
+        import Part
+
+        bodies = [
+            {"body": "Euler", "rotation": [30, 45, 60], "position": [100, 20, 5]},
+            {"body": "AxisAngle", "rotation": {"axis": [1, 1, 0], "angle": 35}, "position": [40, 120, 0]},
+            # A body that is not at the origin: rotation turns it around the document origin.
+            {"body": "Offset", "rotation": [0, 0, 90], "position": [0, 0, 0]},
+            {"body": "Plain"},
+            # A body with its own non-identity Placement, plus rotation and position.
+            {"body": "Placed", "rotation": {"axis": [0, 1, 1], "angle": 70}, "position": [60, 60, 10]},
+        ]
+        output = tmp_path / "plate.3mf"
+        doc = FreeCAD.newDocument("PlateCompare")
+        try:
+            self._part(doc, "Euler", Part.makeBox(30, 10, 5))
+            self._part(doc, "AxisAngle", Part.makeBox(12, 25, 8, FreeCAD.Vector(3, 4, 0)))
+            self._part(doc, "Offset", Part.makeBox(10, 10, 10, FreeCAD.Vector(50, 0, 0)))
+            self._part(doc, "Plain", Part.makeBox(10, 10, 10, FreeCAD.Vector(5, 5, 0)))
+            placed = self._part(doc, "Placed", Part.makeBox(20, 8, 4))
+            placed.Placement = FreeCAD.Placement(
+                FreeCAD.Vector(15, -5, 2), FreeCAD.Rotation(FreeCAD.Vector(1, 0, 1), 25)
+            )
+            checked = {
+                name: tuple(getattr(s.BoundBox, f"{a}{e}") for a in "XYZ" for e in ("Min", "Max"))
+                for name, s in fc_export.plate_part_shapes(doc, bodies)
+            }
+            assert fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="p") is True
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        in_3mf = _read_3mf_bboxes(output)
+        for name, bbox in checked.items():
+            assert in_3mf[f"p_{name}"] == pytest.approx(bbox, abs=1e-3), name
+        # Rotation of [0, 0, 90] turns the box at x=50..60 around the document origin to y=50..60, x=-10..0.
+        assert in_3mf["p_Offset"][:4] == pytest.approx((-10, 0, 50, 60), abs=1e-3)
+
+
+class TestPlateReviewFixesIntegration:
+    """Real FreeCAD checks for the plate review fixes (#64)."""
+
+    @skip_if_no_freecad
+    def test_export_rotation_property_gives_45_degrees_in_3mf(self, examples_dir, tmp_path):
+        """example_properties.FCStd: Cube has ExportRotation 45 deg around Z (FreeCAD stores radians)."""
+        import math
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        import FreeCAD
+
+        output = tmp_path / "props.3mf"
+        doc = FreeCAD.open(str(examples_dir / "example_properties.FCStd"))
+        try:
+            bodies = [spec for spec in fc_export.bodies_from_properties(doc) if spec["body"] == "Body"]
+            assert fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="p") is True
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        with zipfile.ZipFile(output) as archive:
+            root = ET.fromstring(archive.read("3D/3dmodel.model"))
+        items = root.findall("m:build/m:item", ns)
+        assert len(items) == 3  # ExportCount = 3
+        for item in items:
+            m = [float(v) for v in item.get("transform").split()]
+            assert math.degrees(math.atan2(m[1], m[0])) == pytest.approx(45.0, abs=1e-3)
+
+    def _plate_item(self, tmp_path):
+        import FreeCAD
+        import Part
+
+        source = tmp_path / "plate.FCStd"
+        doc = FreeCAD.newDocument("PlateItem")
+        try:
+            doc.addObject("Part::Feature", "Box").Shape = Part.makeBox(20, 20, 10)
+            doc.saveAs(str(source))
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        return {
+            "name": "plate",
+            "source": str(source),
+            "output": str(tmp_path / "plate.3mf"),
+            "bodies": [{"body": "Box", "position": [165, 10, 0]}, "Missing"],
+            "plate": {"size": [180, 180]},
+        }
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_missing_body_and_body_over_edge_are_reported_together(self, tmp_path, dry_run):
+        item = self._plate_item(tmp_path)
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        text = "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+        assert "'Missing' not found" in text
+        assert "'Box' is 5.00 mm over the bed edge" in text
+        assert not (tmp_path / "plate.3mf").exists()
 
 
 if __name__ == "__main__":

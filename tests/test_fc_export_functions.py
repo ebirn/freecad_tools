@@ -37,6 +37,12 @@ sys.path.insert(0, str(_tools_dir))
 import fc_export  # noqa: E402
 
 
+def _write_stub_fcstd(path):
+    """Write a minimal intact zip, so the stdlib FCStd check passes when FreeCAD.open is mocked."""
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("Document.xml", "<Document/>")
+
+
 class TestParseArgs:
     """Tests for CLI argument parsing."""
 
@@ -550,7 +556,10 @@ class TestModeHelpers:
         assert job["source"] == "src.FCStd"
         assert job["techdraw"]["enabled"] is True
         assert job["techdraw"]["pages"] == ["Page"]
-        assert job["techdraw"]["temp_dir"].endswith("test_output/_gui_pages/Demo")
+        # Page PDFs go to a temporary folder outside the project, removed after the merge
+        temp_dir = job["techdraw"]["temp_dir"]
+        assert os.path.isdir(temp_dir) and not temp_dir.startswith("/tmp/project")
+        os.rmdir(temp_dir)
         assert job["screenshots"]["enabled"] is True
         assert job["screenshots"]["output_dir"] == "/tmp/project/images"
         assert job["screenshots"]["views"] == ["front"]
@@ -599,6 +608,44 @@ class TestGuiTaskExecution:
         assert result["screenshot"]["success"] is True
         mock_screenshots.assert_called_once()
         mock_techdraw.assert_not_called()
+
+    def test_run_gui_tasks_for_item_writes_bom_without_techdraw(self, tmp_path):
+        """A bom item without techdraw/screenshots writes its CSV and starts no GUI."""
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "docs" / "b.csv")}}
+        with (
+            patch("fc_export.extract_bom_from_assembly", return_value=[{"label": "A", "quantity": 1}]),
+            patch("fc_export._find_freecad_gui_binary") as mock_gui,
+            patch("fc_export.export_techdraw_to_pdf") as mock_pdf,
+        ):
+            result = fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+
+        assert (tmp_path / "docs" / "b.csv").read_text(encoding="utf-8").splitlines() == ["label,quantity", "A,1"]
+        assert result["last_bom_csv"] == str(tmp_path / "docs" / "b.csv")
+        mock_gui.assert_not_called()
+        mock_pdf.assert_not_called()
+
+    @pytest.mark.parametrize("extra", [{"techdraw": {}, "bom": {}}, {"bom": []}])
+    def test_run_gui_tasks_for_item_empty_techdraw_and_bom_do_nothing(self, tmp_path, extra):
+        item = {"name": "demo", "source": "x.FCStd", **extra}
+        with (
+            patch("fc_export._find_freecad_gui_binary") as mock_gui,
+            patch("fc_export.export_techdraw_to_pdf") as mock_pdf,
+            patch("fc_export.extract_bom_from_assembly") as mock_bom,
+        ):
+            result = fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert result == {"screenshot": None, "techdraw": None, "last_bom_csv": None}
+        mock_gui.assert_not_called()
+        mock_pdf.assert_not_called()
+        mock_bom.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_run_gui_tasks_for_item_screenshots_only_writes_no_bom(self, tmp_path):
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "b.csv")}}
+        with patch("fc_export.extract_bom_from_assembly", return_value=[{"label": "A", "quantity": 1}]):
+            fc_export.run_gui_tasks_for_item(
+                MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [], screenshots_only=True
+            )
+        assert not (tmp_path / "b.csv").exists()
 
     def test_run_gui_tasks_for_item_uses_batched_path_when_both_enabled(self, tmp_path):
         doc = MagicMock()
@@ -783,7 +830,7 @@ class TestGuiTaskExecution:
 
     def test_main_gui_only_uses_batched_path_once_for_combined_tasks(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
 
         doc = MagicMock()
         doc.Name = "Doc"
@@ -828,7 +875,7 @@ class TestGuiTaskExecution:
     @pytest.mark.integration
     def test_main_gui_session_run_batches_multiple_jobs_once(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
 
         doc_one = MagicMock()
         doc_one.Name = "Doc1"
@@ -930,6 +977,38 @@ class TestGuiTaskExecution:
         assert success is True
         assert result["success"] is True
         assert len(result["images"]) == 1
+
+    def test_run_screenshot_generation_uses_resolved_output_dir_not_yaml(self, tmp_path):
+        """The GUI subprocess gets no YAML path, so body_screenshot uses the JSON with the resolved output_dir."""
+        source_path = tmp_path / "example.FCStd"
+        source_path.write_text("stub", encoding="utf-8")
+        resolved_dir = str(tmp_path / "generated" / "prints" / "images")
+        export_item = {
+            "name": "demo",
+            "source": str(source_path),
+            "screenshots": {"enabled": True, "output_dir": resolved_dir},
+        }
+        seen = {}
+
+        def fake_run(cmd, env, capture_output, text, timeout, cwd):
+            seen["env"] = env
+            config_path = cmd[2].split("sys.argv=['body_screenshot.py',")[1].split("]")[0].strip("'")
+            with open(config_path, encoding="utf-8") as f:
+                seen["config"] = json.load(f)
+            with open(env["FREECAD_TOOLS_SCREENSHOT_RESULT"], "w", encoding="utf-8") as f:
+                json.dump({"success": True, "images": [], "error": None}, f)
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with (
+            patch.dict("os.environ", {"FREECAD_TOOLS_CONFIG": str(tmp_path / "config.yml")}),
+            patch.object(fc_export, "CONFIG_FILE", str(tmp_path / "config.yml")),
+            patch("fc_export._find_freecad_gui_binary", return_value="/opt/freecad/usr/bin/freecad"),
+            patch("fc_export.subprocess.run", side_effect=fake_run),
+        ):
+            fc_export.run_screenshot_generation(export_item, str(tmp_path))
+
+        assert "FREECAD_TOOLS_CONFIG" not in seen["env"]
+        assert seen["config"]["output_dir"] == resolved_dir
 
 
 class TestScreenshotValidation:
@@ -1215,7 +1294,7 @@ class TestSlicerConfigAndCommands:
     @pytest.mark.integration
     def test_main_runs_slicer_stage_after_3mf_export(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
-        source_path.write_text("stub", encoding="utf-8")
+        _write_stub_fcstd(source_path)
         output_path = tmp_path / "out.3mf"
         output_path.write_text("3mf", encoding="utf-8")
 
@@ -1294,6 +1373,128 @@ class TestColIndexToLetter:
     def test_col_index_703_to_aaa(self):
         """Should convert 703 to 'AAA'."""
         assert fc_export._col_index_to_letter(703) == "AAA"
+
+
+class _StubSheet:
+    """Spreadsheet stub: contents as FreeCAD stores them, values as FreeCAD computes them."""
+
+    TypeId = "Spreadsheet::Sheet"
+    Name = "BOM"
+    Label = "BOM"
+
+    def __init__(self, contents, values=None):
+        self._contents = contents
+        self._values = values or {}
+
+    def getNonEmptyCells(self):  # noqa: N802 (FreeCAD API name)
+        return list(self._contents)
+
+    def getContents(self, addr):  # noqa: N802 (FreeCAD API name)
+        return self._contents[addr]
+
+    def get(self, addr):
+        return self._values[addr]
+
+
+def _stub_doc(contents, values=None):
+    doc = MagicMock()
+    doc.Objects = [_StubSheet(contents, values)]
+    return doc
+
+
+# The example sheet from the README, as FreeCAD stores it (text cells carry a leading ').
+_EXAMPLE_SHEET = {
+    "A1": "'Part",
+    "B1": "'Quantity",
+    "C1": "'Length (mm)",
+    "D1": "'Material",
+    "A2": "'Boom front piece",
+    "B2": "1",
+    "C2": "199",
+    "D2": "'PVC square tube 15.5 x 15.5 x 1.5 mm",
+    "A3": "'Coax, m",
+    "B3": "1.5",
+    "D3": "'RG-316",
+    "A4": "'ClipCross",
+    "B4": "4",
+    "D4": "'PETG, printed",
+}
+
+
+class TestExtractBomFromSpreadsheet:
+    """Tests for extract_bom_from_spreadsheet() with a stub sheet."""
+
+    def test_example_sheet_gives_three_rows_without_marker(self, tmp_path):
+        from bom_utils import write_bom_csv
+
+        fields = ["Length (mm)", "Material"]
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(_EXAMPLE_SHEET), custom_fields=fields)
+        out = tmp_path / "bom.csv"
+        write_bom_csv(bom, str(out), fields=["label", "quantity"] + fields)
+
+        assert out.read_text(encoding="utf-8").splitlines() == [
+            "label,quantity,Length (mm),Material",
+            "Boom front piece,1,199,PVC square tube 15.5 x 15.5 x 1.5 mm",
+            '"Coax, m",1.5,,RG-316',
+            'ClipCross,4,,"PETG, printed"',
+        ]
+
+    def test_text_marker_removed_once(self):
+        sheet = {"A2": "''quoted", "B2": "1", "C2": "'it's"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=["Note"])
+        assert bom == [{"label": "'quoted", "quantity": 1, "Note": "it's"}]
+
+    def test_quantity_whole_decimal_and_text(self):
+        sheet = {"A2": "'a", "B2": "2", "A3": "'b", "B3": "1.5", "A4": "'c", "B4": "'3", "A5": "'d", "B5": "'0.25"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        quantities = [item["quantity"] for item in bom]
+        assert quantities == [2, 1.5, 3, 0.25]
+        assert isinstance(quantities[0], int)
+        assert isinstance(quantities[2], int)
+
+    def test_non_numeric_quantity_kept_and_later_rows_present(self, caplog):
+        sheet = {"A2": "'Tape", "B2": "'as needed", "A3": "'Screw", "B3": "8"}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        assert bom == [{"label": "Tape", "quantity": "as needed"}, {"label": "Screw", "quantity": 8}]
+        assert any("BOM" in r.getMessage() and "B2" in r.getMessage() for r in caplog.records)
+
+    def test_field_names_keep_config_spelling(self):
+        sheet = {"A2": "'a", "B2": "1", "C2": "'PETG"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=["Material"])
+        assert bom[0]["Material"] == "PETG"
+
+    def test_formula_cell_gives_computed_value(self):
+        sheet = {"A2": "=A1", "B2": "=B1 * 4", "C2": "=10 mm"}
+        values = {"A2": "Clip", "B2": 4, "C2": "10.0 mm"}
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet, values), custom_fields=["Len"])
+        assert bom == [{"label": "Clip", "quantity": 4, "Len": "10.0 mm"}]
+
+    def test_formula_error_gives_empty_value_and_warning(self, caplog):
+        sheet = {"A2": "'Clip", "B2": "=1 / 0", "C2": "=nosuch.x"}
+        values = {"B2": "ERR: division by zero\nin expression: 1 / 0", "C2": "ERR: property not found\nx"}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet, values), custom_fields=["Len"])
+        assert bom == [{"label": "Clip", "quantity": "", "Len": ""}]
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("'BOM'" in m and "B2" in m and "division by zero" in m and "\n" not in m for m in messages)
+        assert any("'BOM'" in m and "C2" in m for m in messages)
+
+    @pytest.mark.parametrize("text", ["nan", "inf", "-inf", "NaN"])
+    def test_non_finite_quantity_kept_as_text(self, text, caplog):
+        sheet = {"A2": "'a", "B2": text}
+        with caplog.at_level(logging.WARNING):
+            bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet))
+        assert bom == [{"label": "a", "quantity": text}]
+        assert any("B2" in r.getMessage() for r in caplog.records)
+
+    def test_more_than_eight_fields(self):
+        fields = [f"f{i}" for i in range(10)]
+        sheet = {"A2": "'a", "B2": "1"}
+        for i in range(10):
+            sheet[fc_export._col_index_to_letter(i + 3) + "2"] = f"'v{i}"
+        bom = fc_export.extract_bom_from_spreadsheet(_stub_doc(sheet), custom_fields=fields)
+        assert [bom[0][f] for f in fields] == [f"v{i}" for i in range(10)]
 
 
 class TestFindExportableBodies:
@@ -1636,6 +1837,81 @@ class TestLoadConfig:
         assert slicer["config_bundle"] == str(tmp_path / "configs" / "prusa.ini")
         assert slicer["binary"] == str(tmp_path / "bin" / "prusa-slicer")
 
+    def _load(self, tmp_path, items, output_root=None):
+        config_file = tmp_path / "export.yml"
+        config_file.write_text(yaml.dump({"export": items}))
+        fc_export.CONFIG_FILE = str(config_file)
+        fc_export.PROJECT_ROOT = str(tmp_path)
+        with patch.object(fc_export, "output_root_override", output_root):
+            return fc_export.load_config()
+
+    def test_load_config_output_root_applies_to_bom_list(self, tmp_path):
+        """Every entry of a bom list resolves below output_root, explicit or default."""
+        items = [{"name": "Demo", "source": "t.FCStd", "bom": [{"output": "docs/a.csv"}, {"source": "parts"}]}]
+        result = self._load(tmp_path, items, output_root="generated")
+        assert [b["output"] for b in result[0]["bom"]] == [
+            str(tmp_path / "generated" / "docs" / "a.csv"),
+            str(tmp_path / "generated" / "docs" / "Demo_bom.csv"),
+        ]
+
+    def test_load_config_output_root_applies_to_default_paths(self, tmp_path):
+        """Default output paths resolve below output_root."""
+        items = [
+            {
+                "name": "Demo",
+                "source": "t.FCStd",
+                "techdraw": {"pages": []},
+                "bom": {"source": "auto"},
+                "screenshots": True,
+            },
+            {"name": "Shots", "source": "t.FCStd", "screenshots": {"views": ["top"]}},
+        ]
+        result = self._load(tmp_path, items, output_root="generated")
+        gen = tmp_path / "generated"
+        assert result[0]["output"] == str(gen / "prints" / "Demo.3mf")
+        assert result[0]["techdraw"]["output_dir"] == str(gen / "docs")
+        assert result[0]["bom"]["output"] == str(gen / "docs" / "Demo_bom.csv")
+        assert result[0]["screenshots"] == {"enabled": True, "output_dir": str(gen / "prints" / "images")}
+        assert result[1]["screenshots"]["output_dir"] == str(gen / "prints" / "images")
+
+    def test_load_config_default_paths_without_output_root(self, tmp_path):
+        """Without an output root, defaults stay below the project root as before."""
+        items = [{"name": "Demo", "source": "t.FCStd", "techdraw": {"pages": []}, "bom": {"source": "auto"}}]
+        result = self._load(tmp_path, items)
+        assert result[0]["output"] == str(tmp_path / "prints" / "Demo.3mf")
+        assert result[0]["techdraw"]["output_dir"] == str(tmp_path / "docs")
+        assert result[0]["bom"]["output"] == str(tmp_path / "docs" / "Demo_bom.csv")
+
+    @pytest.mark.parametrize("bom", [True, "docs/a.csv", 3, ["docs/a.csv"], [{"output": "a.csv"}, "b.csv"]])
+    def test_load_config_rejects_bom_of_wrong_shape(self, tmp_path, bom, caplog):
+        """bom must be a mapping or a list of mappings; anything else stops before any export."""
+        items = [{"name": "Demo", "source": "t.FCStd", "bom": bom}]
+        with (
+            caplog.at_level(logging.ERROR),
+            patch("fc_export.sys.exit", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            self._load(tmp_path, items)
+        assert any("Demo" in r.getMessage() and "bom" in r.getMessage() for r in caplog.records)
+
+    def test_load_config_screenshots_true_short_form_still_valid(self, tmp_path):
+        """screenshots: true needs no screenshot_source, as before the default output_dir was filled in."""
+        items = [{"name": "Shots", "source": "t.FCStd", "screenshots": True}]
+        with patch("fc_export.sys.exit", side_effect=SystemExit):
+            result = self._load(tmp_path, items, output_root="generated")
+        assert result[0]["screenshots"]["output_dir"] == str(tmp_path / "generated" / "prints" / "images")
+
+    def test_load_config_keeps_empty_techdraw_and_bom_off(self, tmp_path):
+        items = [
+            {"name": "A", "source": "t.FCStd", "techdraw": {}, "bom": {}},
+            {"name": "B", "source": "t.FCStd", "bom": []},
+        ]
+        result = self._load(tmp_path, items, output_root="generated")
+        assert result[0]["techdraw"] == {}
+        assert result[0]["bom"] == {}
+        assert result[1]["bom"] == []
+        assert not fc_export.has_gui_tasks(result[0])
+
 
 class TestPythonPassEnvForwarding:
     """Tests verifying that the Python-pass sets FREECAD_TOOLS_LIB3MF_PYTHON before freecadcmd.
@@ -1720,6 +1996,551 @@ class TestPythonPassEnvForwarding:
 
         # Should still return something (sys.executable) rather than crash
         assert result == "/usr/bin/freecadcmd"
+
+
+class _StubObj:
+    """Minimal FreeCAD object stand-in for body resolution tests."""
+
+    def __init__(self, name, label=None, shape=True, type_id="PartDesign::Body"):
+        self.Name = name
+        self.Label = label or name
+        self.TypeId = type_id
+        # Like FreeCAD: Shape is always a truthy TopoShape; an empty one reports isNull() == True.
+        self.Shape = MagicMock()
+        self.Shape.isNull.return_value = not shape
+        self.Shape.BoundBox.XLength = 10.0
+        self.Shape.BoundBox.YLength = 10.0
+        self.Shape.BoundBox.ZLength = 10.0
+
+
+class _StubDoc:
+    """Minimal FreeCAD document stand-in with Name lookup and an object list."""
+
+    def __init__(self, objects, file_name="/project/part.FCStd"):
+        self.Objects = objects
+        self.FileName = file_name
+        self.Name = "Doc"
+
+    def getObject(self, name):  # noqa: N802 - mirrors the FreeCAD API
+        return next((obj for obj in self.Objects if obj.Name == name), None)
+
+
+def _error_text(mock_error):
+    return "\n".join(str(call.args[0]) for call in mock_error.call_args_list)
+
+
+class TestMissingBodiesFailExport:
+    """A configured body that cannot be exported must fail the export (#62)."""
+
+    def _export(self, doc, bodies, tmp_path):
+        output = tmp_path / "plate.3mf"
+        with (
+            patch("fc_export.subprocess.run") as mock_run,
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            ok = fc_export.export_bodies_to_3mf_with_template(doc, bodies, str(output), export_name="plate")
+        return ok, mock_run, mock_error, output
+
+    def test_unknown_body_fails_and_writes_no_3mf(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        ok, mock_run, mock_error, output = self._export(doc, ["Good", "Typo"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert not output.exists()
+        text = _error_text(mock_error)
+        assert "Typo" in text
+        assert "plate" in text
+        assert "/project/part.FCStd" in text
+        assert "Good" in text  # available bodies are listed
+
+    def test_body_without_shape_fails(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good"), _StubObj("Empty", shape=False)])
+
+        ok, mock_run, mock_error, _ = self._export(doc, ["Good", "Empty"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert "Empty" in _error_text(mock_error)
+
+    def test_failed_stl_export_fails(self, tmp_path):
+        good = _StubObj("Body", "Good")
+        broken = _StubObj("Broken")
+        broken.Shape.tessellate.side_effect = RuntimeError("tessellation failed")
+        doc = _StubDoc([good, broken])
+
+        ok, mock_run, mock_error, _ = self._export(doc, ["Good", "Broken"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        text = _error_text(mock_error)
+        assert "Broken" in text
+        assert "plate" in text
+
+    def test_zero_facet_stl_fails(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        empty_mesh = MagicMock()
+        empty_mesh.CountFacets = 0
+
+        with patch("fc_export.Mesh.Mesh", return_value=empty_mesh):
+            ok, mock_run, mock_error, _ = self._export(doc, ["Good"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert "Good" in _error_text(mock_error) and "0 facets" in _error_text(mock_error)
+
+    def test_failed_item_removes_stale_3mf(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        stale = tmp_path / "plate.3mf"
+        stale.write_text("old 3mf from an earlier run", encoding="utf-8")
+        other = tmp_path / "other.3mf"
+        other.write_text("another item", encoding="utf-8")
+
+        with patch("fc_export.logger.warning") as mock_warning:
+            ok, _, _, output = self._export(doc, ["Good", "Typo"], tmp_path)
+
+        assert ok is False
+        assert not output.exists()
+        assert other.exists()
+        assert any("Removed" in str(c.args[0]) and str(stale) in str(c.args[0]) for c in mock_warning.call_args_list)
+
+    def test_export_without_template_fails_for_unknown_body(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        with patch("fc_export.logger.error") as mock_error:
+            ok = fc_export.export_bodies(doc, ["Good", "Typo"], str(tmp_path / "plate.3mf"), export_name="plate")
+
+        assert ok is False
+        assert "Typo" in _error_text(mock_error)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_export_without_template_resolves_label(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+
+        ok = fc_export.export_bodies(doc, ["Good"], str(tmp_path / "plate.3mf"), export_name="plate")
+
+        assert ok is True
+
+
+class TestDryRunChecksNames:
+    """--dry-run opens each source and checks every configured name (#62)."""
+
+    def _run_dry(self, exports, docs):
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.FreeCAD.open", side_effect=docs),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_exit, mock_error
+
+    def _source(self, tmp_path, name):
+        path = tmp_path / name
+        _write_stub_fcstd(path)
+        return str(path)
+
+    def test_reports_wrong_names_of_all_items(self, tmp_path):
+        src_a = self._source(tmp_path, "a.FCStd")
+        src_b = self._source(tmp_path, "b.FCStd")
+        exports = [
+            {"name": "one", "source": src_a, "bodies": ["Good", "TypoOne"]},
+            {"name": "two", "source": src_b, "bodies": [{"body": "TypoTwo", "position": [1, 2, 3]}]},
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good")], src_a), _StubDoc([_StubObj("Body", "Good")], src_b)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "TypoOne" in text and "one" in text
+        assert "TypoTwo" in text and "two" in text
+        assert "Good" in text  # available bodies listed
+
+    def test_checks_screenshot_techdraw_and_bom_names(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "screenshot_source": "config",
+                "screenshots": {"bodies": ["ShotTypo"]},
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["PageTypo"]},
+                "bom": {"source": "spreadsheet", "spreadsheet_name": "SheetTypo", "assembly": "AsmTypo"},
+            }
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good")], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        for name in ("ShotTypo", "PageTypo", "SheetTypo", "AsmTypo"):
+            assert name in text
+
+    def test_null_shape_body_fails_dry_run(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [{"name": "one", "source": src, "bodies": ["Empty"]}]
+        docs = [_StubDoc([_StubObj("Empty", shape=False)], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        assert "'Empty' has no shape" in _error_text(mock_error)
+
+    def test_names_must_have_the_type_the_export_needs(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["Page"]},
+                "bom": [{"source": "spreadsheet"}, {"source": "assembly", "assembly": "Assembly"}],
+            }
+        ]
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("BOM", type_id="Part::Box"),  # right name, not a Spreadsheet::Sheet
+            _StubObj("Page", type_id="Part::Box"),  # right name, not a TechDraw::DrawPage
+            _StubObj("Assembly", type_id="Assembly::AssemblyObject"),  # no Assembly::BomObject for it
+        ]
+        docs = [_StubDoc(objects, src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "bom.spreadsheet_name 'BOM'" in text and "Spreadsheet::Sheet" in text
+        assert "techdraw.pages 'Page'" in text and "TechDraw::DrawPage" in text
+        assert "bom.assembly 'Assembly'" in text and "BomObject" in text
+
+    def test_typed_names_pass_when_types_match(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["My Drawing"]},
+                "bom": [{"source": "spreadsheet", "spreadsheet_name": "Parts"}, {"assembly": "Asm"}],
+            }
+        ]
+        bom_obj = _StubObj("BOM001", type_id="Assembly::BomObject")
+        bom_obj.Parent = _StubObj("Assembly", "Asm", type_id="Assembly::AssemblyObject")
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("Spreadsheet", "Parts", type_id="Spreadsheet::Sheet"),
+            _StubObj("Page", "My Drawing", type_id="TechDraw::DrawPage"),
+            bom_obj,
+        ]
+        docs = [_StubDoc(objects, src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(0)
+        mock_error.assert_not_called()
+
+    def test_correct_config_passes_and_writes_nothing(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good", "Body"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["Page"]},
+            }
+        ]
+        docs = [_StubDoc([_StubObj("Body", "Good"), _StubObj("Page", shape=False, type_id="TechDraw::DrawPage")], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(0)
+        mock_error.assert_not_called()
+        assert [p.name for p in tmp_path.iterdir()] == ["a.FCStd"]
+
+
+class TestCorruptFcstd:
+    """A corrupt or unreadable FCStd file gives a specific error and a clean exit (#54)."""
+
+    EXAMPLE = Path(__file__).parent.parent / "examples" / "example.FCStd"
+
+    def _main(self, source, dry_run, open_side_effect=None):
+        exports = [{"name": "one", "source": str(source), "bodies": ["Body", "Body001"]}]
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.FreeCAD.open", side_effect=open_side_effect) as mock_open,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.logger.exception") as mock_exception,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_exit, _error_text(mock_error), mock_exception, mock_open
+
+    def _cut_example(self, tmp_path, size):
+        source = tmp_path / f"cut{size}.FCStd"
+        source.write_bytes(self.EXAMPLE.read_bytes()[:size])
+        return source
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_freecad_open_error_reports_corrupt_file(self, tmp_path, dry_run):
+        """A valid zip that FreeCAD rejects still gets the specific message (try/except around FreeCAD.open)."""
+        source = tmp_path / "broken.FCStd"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("Document.xml", "<not a FreeCAD document")
+        error = OSError(f"Invalid project file: {source}")
+
+        mock_exit, text, mock_exception, _ = self._main(source, dry_run, open_side_effect=error)
+
+        mock_exit.assert_called_once_with(1)
+        assert "corrupt" in text and str(source) in text
+        mock_exception.assert_not_called()  # not the generic catch-all path
+        assert "Config validation failed:" not in text  # not the generic dry-run catch-all
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    @pytest.mark.parametrize("size", [0, 300, 8300, 12000])
+    def test_truncated_file_is_reported_before_freecad_opens_it(self, tmp_path, dry_run, size):
+        """FreeCAD loads an 8300-byte cut of example.FCStd in part; the zip check must catch it first."""
+        source = self._cut_example(tmp_path, size)
+
+        mock_exit, text, mock_exception, mock_open = self._main(source, dry_run)
+
+        mock_exit.assert_called_once_with(1)
+        assert "corrupt" in text and str(source) in text
+        mock_open.assert_not_called()
+        mock_exception.assert_not_called()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_unreadable_file_reports_permission_denied(self, tmp_path, dry_run):
+        source = tmp_path / "locked.FCStd"
+        source.write_bytes(self.EXAMPLE.read_bytes())
+        source.chmod(0)
+        try:
+            mock_exit, text, _, mock_open = self._main(source, dry_run)
+        finally:
+            source.chmod(0o644)
+
+        mock_exit.assert_called_once_with(1)
+        assert "permission denied" in text and str(source) in text
+        assert "corrupt" not in text
+        mock_open.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "path",
+        sorted(p for p in (Path(__file__).parent.parent / "examples").glob("*.FCStd"))
+        + sorted(p for p in Path(__file__).parent.glob("**/*.FCStd") if p.name != "corrupt_truncated.FCStd"),
+        ids=lambda p: p.name,
+    )
+    def test_valid_files_pass_the_check(self, path):
+        assert fc_export.check_fcstd_readable(str(path)) is None
+
+
+class TestPlateBedCheck:
+    """Bed limit check on bounding boxes after the 3MF transform (#64)."""
+
+    @staticmethod
+    def _bbox(xmin, xmax, ymin, ymax):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(XMin=xmin, XMax=xmax, YMin=ymin, YMax=ymax)
+
+    def test_part_inside_bed_passes(self):
+        assert fc_export.bed_problems("Box", self._bbox(0, 180, 0, 180), [180, 180]) == []
+
+    def test_part_5mm_over_edge_names_part_and_distance(self):
+        problems = fc_export.bed_problems("Box", self._bbox(165, 185, 10, 30), [180, 180])
+        assert len(problems) == 1
+        assert "'Box'" in problems[0]
+        assert "5.00 mm" in problems[0]
+
+    def test_reports_every_edge(self):
+        problems = fc_export.bed_problems("Big", self._bbox(-1, 181, -2, 182), [180, 180])
+        assert len(problems) == 4
+
+    def _main(self, tmp_path, item, plate_problems):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {"name": "plate", "source": str(source), "output": str(tmp_path / "plate.3mf"), **item}
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.resolve_template_path", return_value="template.3mf"),
+            patch("fc_export.get_export_metadata", return_value={}),
+            patch("fc_export.check_plate", return_value=plate_problems) as mock_check,
+            patch("fc_export.export_bodies_to_3mf_with_template", return_value=False) as mock_export,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_check, mock_export, mock_exit, _error_text(mock_error)
+
+    def test_plate_problems_fail_before_3mf_is_written(self, tmp_path):
+        mock_check, mock_export, mock_exit, text = self._main(
+            tmp_path, {"bodies": ["Body"], "plate": {"size": [180, 180]}}, ["part 'Body' is 5.00 mm over the bed"]
+        )
+        mock_check.assert_called_once()
+        mock_export.assert_not_called()
+        mock_exit.assert_called_once_with(1)
+        assert "5.00 mm" in text and "plate" in text
+
+    def test_without_plate_no_check_runs(self, tmp_path):
+        mock_check, mock_export, _, _ = self._main(tmp_path, {"bodies": ["Body"]}, [])
+        mock_check.assert_not_called()
+        mock_export.assert_called_once()
+
+    def test_dry_run_runs_plate_check(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {"name": "plate", "source": str(source), "bodies": ["Body"], "plate": {"size": [180, 180]}}
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["parts 'A' and 'B' overlap"]) as mock_check,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_check.assert_called_once()
+        mock_exit.assert_called_once_with(1)
+        assert "overlap" in _error_text(mock_error)
+
+    def test_dry_run_plate_check_uses_property_bodies(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        body = _StubObj("Body")
+        body.ExportTo3MF = True
+        body.ExportCount = 2
+        body.ExportRotation = None
+        item = {"name": "plate", "source": str(source), "_body_source": "properties", "plate": {"size": [180, 180]}}
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([body], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=[]) as mock_check,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(0)
+        checked_bodies = mock_check.call_args.args[1]
+        assert [spec["body"] for spec in checked_bodies] == ["Body", "Body"]
+
+
+class TestPlateReviewFixes:
+    """Review fixes for the plate check (#64)."""
+
+    def test_dry_run_runs_plate_check_also_with_a_name_problem(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {
+            "name": "plate",
+            "source": str(source),
+            "bodies": ["Body", "Missing"],
+            "plate": {"size": [180, 180]},
+        }
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["part 'Body' is 5.00 mm over the bed edge"]),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "'Missing' not found" in text
+        assert "5.00 mm" in text
+
+    def test_export_reports_missing_body_and_plate_problem_together(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        output = tmp_path / "plate.3mf"
+        output.write_text("stale", encoding="utf-8")
+        item = {
+            "name": "plate",
+            "source": str(source),
+            "output": str(output),
+            "bodies": ["Body", "Missing"],
+            "plate": {"size": [180, 180]},
+        }
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["part 'Body' is 5.00 mm over the bed edge"]),
+            patch("fc_export.export_bodies_to_3mf_with_template") as mock_export,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        mock_export.assert_not_called()
+        text = _error_text(mock_error)
+        assert "'Missing' not found" in text
+        assert "5.00 mm" in text
+        assert not output.exists()  # stale 3MF of the failed item is removed
+
+    def test_non_numeric_transform_is_a_config_error(self):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        problems = fc_export.check_plate(doc, [{"body": "Good", "rotation": [0, 0, "90"]}], [180, 180])
+        assert len(problems) == 1
+        assert "'Good'" in problems[0] and "rotation" in problems[0] and "number" in problems[0]
+
+    def test_small_overlap_volume_is_shown(self):
+        assert fc_export.format_volume(0.002) == "0.002"
+        assert fc_export.format_volume(1000.0) == "1000.00"
+
+    def test_export_rotation_angle_is_converted_from_radians(self):
+        import math
+
+        obj = MagicMock()
+        obj.Name = "Body"
+        obj.ExportCount = 1
+        obj.ExportRotation.Axis.x, obj.ExportRotation.Axis.y, obj.ExportRotation.Axis.z = 0.0, 0.0, 1.0
+        obj.ExportRotation.Angle = math.pi / 4  # FreeCAD gives radians
+
+        props = fc_export.get_body_export_properties(obj)
+
+        assert props["rotation"] == {"axis": [0.0, 0.0, 1.0], "angle": pytest.approx(45.0)}
 
 
 if __name__ == "__main__":

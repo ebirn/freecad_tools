@@ -1,0 +1,13 @@
+# bom as a single mapping (v0.2.0+).
+export:
+  - name: bom_single
+    source: part.FCStd
+    body_source: config
+    bodies:
+      - Body
+    output: prints/bom_single.3mf
+    bom:
+      source: assembly
+      output: docs/bom.csv
+      fields:
+        - material

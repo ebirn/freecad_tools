@@ -177,6 +177,13 @@ def generate_variant_combinations(config=None):
     parameter_lists = build_parameter_lists(config)
     column_headers = ["ConfigName"] + list(parameter_lists.keys())
 
+    if not parameter_lists and ("param1_name" in config or "param1_values" in config):
+        print(
+            "The param1_name/param1_values format was removed in v0.6.0. Move all variant parameters into the "
+            "'parameters' list under macros.generate_variant_configs in .freecad_tools/config.yml."
+        )
+        return
+
     if not parameter_lists:
         print(
             "No parameters configured. Add a 'parameters' list to macros.generate_variant_configs in .freecad_tools/config.yml."

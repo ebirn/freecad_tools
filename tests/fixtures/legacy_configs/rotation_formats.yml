@@ -1,0 +1,15 @@
+# Both rotation formats: Euler [x, y, z] (v0.1.0+) and axis/angle (v0.3.0+), plus position.
+export:
+  - name: rotations
+    source: part.FCStd
+    body_source: config
+    bodies:
+      - Body
+      - body: Body
+        rotation: [0, 0, 45]
+      - body: Body
+        rotation:
+          axis: [0, 0, 1]
+          angle: 225
+        position: [10, 0, 0]
+    output: prints/rotations.3mf
