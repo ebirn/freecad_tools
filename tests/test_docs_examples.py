@@ -46,7 +46,15 @@ def _readme_export_configs():
 
 
 def _git_tags():
-    """Tags of this repository; empty in a shallow CI clone (actions/checkout default)."""
+    """Tags of this repository; empty in a shallow clone (actions/checkout default).
+
+    A shallow checkout of a tag holds only that tag, so its tag list is not complete either.
+    """
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if shallow == "true":
+        return set()
     out = subprocess.run(["git", "tag"], cwd=ROOT, capture_output=True, text=True, check=False).stdout
     return set(out.split())
 
@@ -158,6 +166,29 @@ def test_only_allowed_markdown_files():
     # Markdown that is not documentation (see AGENTS.md "Documentation rules")
     data = {"examples/INSTRUCTIONS.md", ".claude/skills/setup-mcp-servers/SKILL.md"}
     assert set(result.stdout.split()) == docs | data
+
+
+def _github_anchors(text):
+    """Heading anchors as GitHub makes them: lowercase, punctuation removed, spaces to '-', '-N' for repeats."""
+    text = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+    anchors, seen = set(), {}
+    for heading in re.findall(r"^#+ (.+)$", text, flags=re.M):
+        slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+        anchors.add(f"{slug}-{seen[slug]}" if slug in seen else slug)
+        seen[slug] = seen.get(slug, 0) + 1
+    return anchors
+
+
+def test_readme_links_resolve():
+    anchors = _github_anchors(README)
+    for target in re.findall(r"\]\(([^)\s]+)\)", README):
+        if target.startswith(("http://", "https://")):
+            continue
+        path, _, anchor = target.partition("#")
+        if path:
+            assert (ROOT / path).exists(), f"README links to missing file {path}"
+        else:
+            assert anchor in anchors, f"README links to missing anchor #{anchor}"
 
 
 def test_readme_job_names_exist():
