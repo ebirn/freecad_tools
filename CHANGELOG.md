@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- `freecad-export --doctor` checks Python, `freecadcmd`, the FreeCAD GUI binary, `lib3mf`, slicers and the config
+  file without exporting, prints a hint for each problem and exits non-zero if a required check fails.
+  `--doctor --json` prints the report as JSON.
 - Binary discovery for `freecadcmd`, the FreeCAD GUI binary and PrusaSlicer/OrcaSlicer now lives in
   `tools/binary_discovery.py` with unit tests for search order and overrides. The `FREECAD_CMD` env var now
   overrides `freecadcmd` discovery, and Windows install locations are searched when running on Windows.

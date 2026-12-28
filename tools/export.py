@@ -20,6 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    import doctor
+except ImportError:
+    from tools import doctor
+
 
 def get_config_candidates():
     """Return config auto-discovery candidates in priority order."""
@@ -108,6 +113,16 @@ def parse_args():
         default=None,
         help="Override output base directory for generated files",
     )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Check the environment (Python, FreeCAD, lib3mf, slicers, config) and exit",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="With --doctor: print the report as JSON",
+    )
     return parser.parse_args()
 
 
@@ -145,6 +160,10 @@ def main():
 
     # Priority: --config flag > positional argument > auto-discovery
     config_from_flag = args.config if args.config else args.config_file
+
+    if args.doctor:
+        doctor_config = Path(config_from_flag).resolve() if config_from_flag else discover_config_file(PROJECT_ROOT)
+        sys.exit(doctor.run(doctor_config, as_json=args.json))
 
     if config_from_flag:
         CONFIG_FILE = Path(config_from_flag).resolve()  # noqa: N806

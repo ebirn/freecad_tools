@@ -96,6 +96,10 @@ python3 tools/export.py path/to/config.yml --gui-session run
 # Redirect all generated outputs (prints/docs/images/bom/gcode)
 python3 tools/export.py path/to/config.yml --output-root generated
 
+# Check the environment (FreeCAD, lib3mf, slicers, config) without exporting
+python3 tools/export.py --doctor
+python3 tools/export.py --doctor --json --config path/to/config.yml
+
 # Show help
 python3 tools/export.py --help
 ```
@@ -114,6 +118,8 @@ python3 tools/export.py --help
 | `--screenshots-only` | | Run screenshot tasks only, skip 3MF and TechDraw |
 | `--gui-session MODE` | | GUI batching mode: `item` (default) or `run` (shared GUI session for all queued GUI jobs) |
 | `--output-root PATH` | | Override base output directory for generated files |
+| `--doctor` | | Check the environment and exit (no export); see [Diagnosing setup issues](#diagnosing-setup-issues) |
+| `--json` | | With `--doctor`: print the report as JSON |
 | `--help` | `-h` | Show usage information |
 
 **GUI Session Modes**:
@@ -1359,6 +1365,24 @@ set_body_property(obj, "ExportTo3MF", True, property_type="App::Bool")
 ---
 
 ## Troubleshooting
+
+### Diagnosing setup issues
+
+Run this first. It only reads the environment and changes nothing:
+
+```bash
+freecad-export --doctor                       # or: python3 tools/export.py --doctor
+freecad-export --doctor --config my.yml       # also validate this config
+freecad-export --doctor --json                # machine-readable, for CI and agents
+```
+
+It checks the Python version, `freecadcmd` (with its FreeCAD version), the FreeCAD GUI binary, `lib3mf`,
+the slicers and the config file. Each check prints `ok`, `warn` or `missing`, what it found, and a hint.
+The JSON output is a list of objects with `name`, `status`, `detail` and `hint`.
+
+The exit code is 1 if any check is `missing`. Python and `freecadcmd` are always required. With a config,
+`lib3mf` is required, the GUI binary is required if an item uses `techdraw` or `screenshots`, and each
+enabled slicer is required. Without a config these are only warnings, and a missing config is a warning too.
 
 ### "FreeCAD not found"
 
