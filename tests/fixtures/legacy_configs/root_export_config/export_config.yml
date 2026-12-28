@@ -1,0 +1,9 @@
+# Legacy (v0.1.0+) config name/location: export_config.yml in the project root.
+# Still auto-discovered as the last fallback after .freecad_tools/config.yml and .freecad_tools/export.yml.
+export:
+  - name: legacy_root
+    source: part.FCStd
+    body_source: config
+    bodies:
+      - Body
+    output: prints/legacy_root.3mf

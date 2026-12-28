@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json",
+  "title": "freecad_tools config (.freecad_tools/config.yml)",
+  "description": "Export items and macro settings for freecad_tools. See README 'Full Configuration Reference'.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {"^x-": {"description": "Extension keys, for example YAML anchors. Ignored by the tools."}},
+  "errorMessage": "allowed top-level keys: export, output_root, macros, printables, $schema, and extension keys starting with 'x-'",
+  "properties": {
+    "$schema": {"type": "string", "description": "Schema reference for editors."},
+    "output_root": {
+      "type": ["string", "null"],
+      "description": "Base directory for relative output paths (output, techdraw/screenshots/slicer output_dir, bom.output)."
+    },
+    "export": {"type": "array", "items": {"$ref": "#/$defs/exportItem"}},
+    "printables": {
+      "description": "Printables upload package (--printables). Other keys are copied to the metadata file.",
+      "type": "object",
+      "required": ["title", "files"],
+      "properties": {
+        "title": {"type": "string"},
+        "files": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "description": {"type": ["string", "null"]},
+        "output_dir": {"type": "string"}
+      }
+    },
+    "macros": {
+      "type": ["object", "null"],
+      "properties": {
+        "generate_variant_configs": {"$ref": "#/$defs/generateVariantConfigs"},
+        "variant_array_assignment": {"type": ["object", "null"]},
+        "text_stamp": {"type": ["object", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "numeric": {"type": ["number", "string"], "pattern": "^\\s*[-+]?[0-9]*\\.?[0-9]+\\s*$"},
+    "vector3": {"type": "array", "items": {"$ref": "#/$defs/numeric"}, "minItems": 3, "maxItems": 3},
+    "offOrMapping": {"type": ["object", "boolean", "null"], "not": {"const": true}},
+    "stringList": {"type": "array", "items": {"type": "string"}},
+    "rotation": {
+      "description": "Euler [x, y, z] degrees, or axis/angle {axis: [x, y, z], angle: deg}.",
+      "type": ["array", "object"],
+      "items": {"$ref": "#/$defs/numeric"},
+      "minItems": 3,
+      "maxItems": 3,
+      "required": ["axis", "angle"],
+      "properties": {"axis": {"$ref": "#/$defs/vector3"}, "angle": {"$ref": "#/$defs/numeric"}}
+    },
+    "bodySpec": {
+      "description": "Body Name or Label, or {body, rotation, position}.",
+      "type": ["string", "object"],
+      "properties": {
+        "body": {"type": "string"},
+        "rotation": {"$ref": "#/$defs/rotation"},
+        "position": {"$ref": "#/$defs/vector3"}
+      }
+    },
+    "bom": {
+      "properties": {
+        "source": {"type": "string", "description": "auto | assembly | spreadsheet | parts"},
+        "assembly": {"type": "string"},
+        "output": {"type": "string"},
+        "spreadsheet_name": {"type": "string"},
+        "fields": {"$ref": "#/$defs/stringList"}
+      }
+    },
+    "slicerEngine": {
+      "type": ["object", "null"],
+      "properties": {
+        "printer_profile": {"type": "string"},
+        "print_profile": {"type": "string"},
+        "material_profile": {"type": "string"},
+        "extra_args": {"$ref": "#/$defs/stringList"}
+      }
+    },
+    "exportItem": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "name": {"type": ["string", "number"]},
+        "source": {"type": "string", "description": "FreeCAD .FCStd file."},
+        "body_source": {"enum": ["config", "properties", null]},
+        "bodies": {"type": ["array", "null"], "items": {"$ref": "#/$defs/bodySpec"}},
+        "output": {"type": ["string", "null"]},
+        "template": {"type": ["string", "null"]},
+        "keep_stl": {"type": ["boolean", "null"]},
+        "plate": {
+          "description": "Print bed for the plate check: size is [x, y] in mm.",
+          "type": ["object", "null"],
+          "required": ["size"],
+          "properties": {
+            "size": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 2}
+          }
+        },
+        "stl_output_dir": {"type": ["string", "null"]},
+        "metadata": {"$ref": "#/$defs/offOrMapping"},
+        "techdraw_source": {"type": ["string", "null"], "description": "all | config"},
+        "techdraw": {
+          "$ref": "#/$defs/offOrMapping",
+          "properties": {
+            "pages": {"$ref": "#/$defs/stringList"},
+            "output_dir": {"type": "string"},
+            "format": {"type": "string"},
+            "instructions": {"type": "string"}
+          }
+        },
+        "screenshot_source": {"type": ["string", "null"], "description": "export | config"},
+        "screenshots": {
+          "description": "true for defaults, or a mapping.",
+          "type": ["boolean", "object", "null"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "output_dir": {"type": "string"},
+            "bodies": {"$ref": "#/$defs/stringList"},
+            "views": {"$ref": "#/$defs/stringList"},
+            "resolution": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+            "background": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 4},
+            "format": {"type": "string"},
+            "composite": {"type": "boolean"}
+          }
+        },
+        "bom": {
+          "description": "One BOM mapping, or a list of them.",
+          "type": ["object", "array", "boolean", "null"],
+          "not": {"const": true},
+          "$ref": "#/$defs/bom",
+          "items": {"$ref": "#/$defs/bom", "type": "object"}
+        },
+        "slicer": {
+          "$ref": "#/$defs/offOrMapping",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "engine": {"type": "string", "description": "prusa | orca"},
+            "binary": {"type": "string"},
+            "output_dir": {"type": "string"},
+            "output_name": {"type": "string"},
+            "run_after_export": {"type": "boolean"},
+            "dry_run": {"type": "boolean"},
+            "use_config_bundle": {"type": "boolean"},
+            "config_bundle": {"type": "string"},
+            "prusa": {"$ref": "#/$defs/slicerEngine"},
+            "orca": {"$ref": "#/$defs/slicerEngine"}
+          }
+        }
+      }
+    },
+    "removedParam": {
+      "not": {},
+      "errorMessage": "param1_name/param1_values was removed in v0.6.0; use the 'parameters' list"
+    },
+    "generateVariantConfigs": {
+      "type": ["object", "null"],
+      "properties": {
+        "spreadsheet_label": {"type": "string"},
+        "param1_name": {"$ref": "#/$defs/removedParam"},
+        "param1_values": {"$ref": "#/$defs/removedParam"},
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "values": {"description": "List, or comma-separated string."},
+              "start": {"type": ["number", "string"]},
+              "stop": {"type": ["number", "string"]},
+              "step": {"type": ["number", "string"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -117,7 +117,7 @@ def create_euler_transform(
 
     Args:
         rotation_deg: Rotation specification (optional). Can be:
-                     - List of [X, Y, Z] Euler angles in degrees (intrinsic XYZ order)
+                     - List of [X, Y, Z] Euler angles in degrees around the fixed axes, X first, then Y, then Z
                      - Dict with {"axis": [x, y, z], "angle": deg} for axis+angle rotation
         position: List of [X, Y, Z] position offsets in mm (optional)
 
@@ -125,7 +125,7 @@ def create_euler_transform(
         lib3mf.Transform object with combined rotation and translation
 
     Notes:
-        - Euler rotation: intrinsic (body-relative) XYZ order
+        - Euler rotation: fixed (document) axes, X first, then Y, then Z: R = Rz * Ry * Rx
         - Axis+Angle: Uses Rodrigues' rotation formula, matches FreeCAD rotation display
         - Angles are in degrees and will be converted to radians internally
         - Identity transform is used if no rotation/position specified
@@ -191,7 +191,7 @@ def create_euler_transform(
     sz = math.sin(rad_z)
 
     # Create transformation matrix with combined XYZ rotation
-    # Using intrinsic rotation order: Rz(Ry(Rx))
+    # Fixed axes, X first, then Y, then Z: R = Rz * Ry * Rx
     transform = lib3mf.Transform()
 
     # lib3mf Transform.Fields is column-major: Fields[col][row], Fields[3] = translation.

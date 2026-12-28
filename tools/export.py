@@ -24,9 +24,14 @@ import yaml
 
 # Import the sibling module from this file's own folder, never another installed `tools` package.
 if __package__:
-    from . import printables
+    from . import batch_runner, printables
 else:  # run as a script: tools/ is sys.path[0]
+    import batch_runner  # pylint: disable=import-error
     import printables  # pylint: disable=import-error
+try:
+    import doctor
+except ImportError:
+    from tools import doctor
 
 
 def get_config_candidates():
@@ -45,6 +50,27 @@ def discover_config_file(project_root: Path):
         if config_path.exists():
             return config_path.resolve()
     return None
+
+
+def validate_config_schema(config_path):
+    """Validate a config file against config.schema.json; return 'path: message' strings."""
+    import json
+
+    import jsonschema
+    import yaml
+
+    schema = json.loads((Path(__file__).parent / "config.schema.json").read_text())
+    with open(config_path) as f:
+        try:
+            config = yaml.safe_load(f)
+        except yaml.YAMLError as exc:
+            return [f"<root>: invalid YAML: {exc}"]
+    errors = []
+    for error in jsonschema.Draft202012Validator(schema).iter_errors(config):
+        location = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path).lstrip(".")
+        hint = error.schema.get("errorMessage") if isinstance(error.schema, dict) else None
+        errors.append(f"{location or '<root>'}: {error.message}" + (f" ({hint})" if hint else ""))
+    return sorted(errors)
 
 
 def parse_args():
@@ -117,11 +143,59 @@ def parse_args():
         help="Override output base directory for generated files",
     )
     parser.add_argument(
+        "--batch",
+        type=str,
+        default=None,
+        help="Run every job listed in this batch YAML file (see README)",
+    )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=None,
+        help="Batch mode: number of jobs to run in parallel (default: 1)",
+    )
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help="Batch mode: keep running remaining jobs after a job fails",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Check the environment (Python, FreeCAD, lib3mf, slicers, config) and exit",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="With --doctor: print the report as JSON",
+    )
+    parser.add_argument(
         "--printables",
         action="store_true",
         help="Build the Printables upload package from existing outputs (config 'printables' section)",
     )
     args = parser.parse_args()
+    if args.json and not args.doctor:
+        parser.error("--json requires --doctor")
+    if args.batch:
+        ignored = {
+            "a config file": args.config_file or args.config,
+            "--name": args.name,
+            "--list-exports": args.list_exports,
+            "--output-root": args.output_root,
+            "--gui-only": args.gui_only,
+            "--screenshots-only": args.screenshots_only,
+            "--doctor": args.doctor,
+            "--printables": args.printables,
+        }
+        used = [flag for flag, value in ignored.items() if value]
+        if used:
+            parser.error(f"--batch cannot be combined with {', '.join(used)} (set config/output_root per job)")
+        if args.jobs is not None and args.jobs < 1:
+            parser.error("--jobs must be at least 1")
+    elif args.jobs is not None or args.continue_on_error:
+        parser.error("--jobs and --continue-on-error need --batch")
     if args.printables and (args.dry_run or args.name or args.list_exports or args.gui_only or args.screenshots_only):
         parser.error(
             "--printables cannot be combined with --dry-run, --name, --list-exports, --gui-only or --screenshots-only"
@@ -146,6 +220,23 @@ def main():
     logging.basicConfig(level=log_level, format="%(levelname)s: %(message)s")
     logger = logging.getLogger(__name__)
 
+    if args.batch:
+        # Per-job flags that make sense for every job in the batch.
+        extra_args = [
+            flag
+            for flag, on in (
+                ("--dry-run", args.dry_run),
+                ("--slicer-dry-run", args.slicer_dry_run),
+                ("-v", args.verbose),
+            )
+            if on
+        ]
+        sys.exit(
+            batch_runner.run_batch(
+                Path(args.batch), jobs=args.jobs or 1, continue_on_error=args.continue_on_error, extra_args=extra_args
+            )
+        )
+
     # Determine the script directory
     SCRIPT_DIR = Path(__file__).parent.absolute()  # noqa: N806
 
@@ -163,6 +254,10 @@ def main():
 
     # Priority: --config flag > positional argument > auto-discovery
     config_from_flag = args.config if args.config else args.config_file
+
+    if args.doctor:
+        doctor_config = Path(config_from_flag).resolve() if config_from_flag else discover_config_file(PROJECT_ROOT)
+        sys.exit(doctor.run(doctor_config, as_json=args.json))
 
     if config_from_flag:
         CONFIG_FILE = Path(config_from_flag).resolve()  # noqa: N806
@@ -226,8 +321,24 @@ def main():
         if args.output_root:
             fc_args.extend(["--output-root", args.output_root])
 
+        # Validate the file fc_export.py will load: CONFIG_FILE, else FREECAD_TOOLS_CONFIG; it ignores non-.yml/.yaml.
+        schema_target = CONFIG_FILE or os.environ.get("FREECAD_TOOLS_CONFIG")
+        schema_errors = []
+        if not schema_target or not str(schema_target).endswith((".yml", ".yaml")):
+            logger.warning(f"Config schema check skipped: no .yml/.yaml config file to validate ({schema_target})")
+        else:
+            try:
+                schema_errors = validate_config_schema(schema_target)
+                logger.info(f"Config schema check: {schema_target}")
+            except ImportError:
+                logger.warning(
+                    "Config schema check skipped: jsonschema is not installed (run 'uv sync' or 'pip install jsonschema')"
+                )
+        for error in schema_errors:
+            logger.error(f"Config schema error: {error}")
+
         result = subprocess.run(fc_args, env=env, text=True)
-        sys.exit(result.returncode)
+        sys.exit(result.returncode or (1 if schema_errors else 0))
 
     # Normal execution mode
     fc_args = [sys.executable, str(FC_EXPORT_SCRIPT)]
