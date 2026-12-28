@@ -8,6 +8,7 @@ Tests requiring FreeCAD are skipped when FreeCAD is not available
 using pytest.mark.skipif.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -665,6 +666,64 @@ class TestSlicerIntegration:
         if not ok:
             pytest.skip("OrcaSlicer executed but slicing failed with local profile/settings constraints")
         assert (output_dir / output_name).exists()
+
+
+class TestOutputRootEndToEnd:
+    """Run tools/export.py and compare the files it writes (#60)."""
+
+    @staticmethod
+    def _run_export(project, example_fcstd_file, *args):
+        repo_root = Path(__file__).parent.parent
+        venv_python = repo_root / ".venv" / "bin" / "python"
+        if not venv_python.exists():
+            pytest.skip(f"Project venv with lib3mf not found at {venv_python}")
+        src = str(example_fcstd_file)
+        config = (
+            "export:\n"
+            # The README example "Generate Bill of Materials": bom without techdraw
+            f"  - {{name: Antenna, source: {src}, bodies: [Body], output: prints/Antenna.3mf,\n"
+            "     bom: {source: auto, output: docs/Antenna_BOM.csv, fields: [material]}}\n"
+            f"  - {{name: Multi, source: {src}, bodies: [Body001],\n"
+            "     bom: [{source: parts, output: docs/parts.csv}, {source: parts}]}\n"
+            f"  - {{name: NoPaths, source: {src}, bodies: [Body]}}\n"
+        )
+        project.mkdir()
+        (project / "config.yml").write_text(config, encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        result = subprocess.run(
+            [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        # fc_export.log is the run log in the working directory, not an export output
+        return sorted(
+            str(p.relative_to(project))
+            for p in project.rglob("*")
+            if p.is_file() and p.name not in ("config.yml", "fc_export.log")
+        )
+
+    @skip_if_no_freecad
+    def test_output_root_holds_every_output_in_both_session_modes(self, tmp_path, example_fcstd_file):
+        expected = [
+            "docs/Antenna_BOM.csv",
+            "docs/Multi_bom.csv",
+            "docs/parts.csv",
+            "prints/Antenna.3mf",
+            "prints/Multi.3mf",
+            "prints/NoPaths.3mf",
+        ]
+        plain = self._run_export(tmp_path / "plain", example_fcstd_file)
+        assert plain == expected
+
+        for mode in ("item", "run"):
+            files = self._run_export(
+                tmp_path / mode, example_fcstd_file, "--output-root", "generated", "--gui-session", mode
+            )
+            assert files == [f"generated/{f}" for f in expected], mode
 
 
 if __name__ == "__main__":

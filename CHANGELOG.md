@@ -14,6 +14,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   (`Material` was empty before), write the computed value of formula cells, and read more than eight fields.
   A failed formula gives an empty value and a warning. `nan` and `inf` quantities stay text. README documents
   the sheet layout.
+- Every item with `bom:` now writes its CSV; before, the BOM was only written when the item also had
+  `techdraw:`. `--screenshots-only` still writes no BOM.
+- `output_root` now applies to each entry of a `bom` list and to the default paths: `prints/<name>.3mf`,
+  `techdraw.output_dir` `docs`, `bom.output` `docs/<name>_bom.csv` and `screenshots.output_dir`
+  `prints/images`. Before, these resolved against the project root. Without an output root, files land where
+  they did before.
 
 ## [v0.6.0] - 2026-06-02
 
