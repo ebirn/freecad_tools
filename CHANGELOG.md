@@ -5,10 +5,50 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
+  CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
+  before the release changes. A rolling `nightly` run deletes the assets it did not upload.
+  Symlinks, absolute patterns and `..` patterns are rejected, so no file from outside the checkout is published.
+- Optional `plate: {size: [x, y]}` on an export item: the export and `--dry-run` fail before the 3MF file is
+  written if a part lies outside the bed in X/Y after rotation and position, or if two parts share volume.
+  All problems of an item, including missing bodies, are reported together (the dry run covers all items),
+  with the part names and the distance over the edge or the shared volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
+  README now says correctly that `rotation` turns a body around the document origin with the fixed document
+  axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
+
+### Changed
+
+- `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
+  created it as a normal release. GitHub no longer shows it as "Latest", so `/releases/latest` links in a
+  repository with only a nightly stop working.
+- A body in `bodies` that does not exist, has no shape or cannot be exported is now an error: the export exits
+  non-zero, names the item, source file and body, writes no 3MF file and removes a 3MF of that item left from an
+  earlier run. A body with a null (empty) shape counts as "no shape". Before, the body was skipped with a
+  warning. A config with a stale body name that exported before now fails. `--dry-run` now opens each source
+  document, checks every configured name (`bodies`, `screenshots.bodies`, `techdraw.pages`, `bom.assembly`,
+  `bom.spreadsheet_name`), reports all missing names with the available bodies, and exits non-zero (#62).
+
 ### Fixed
 
+- `reusable-publish-release.yml`: each rolling run moves the `nightly` tag to the commit it built, also when the
+  release exists. `dry_run: true` now succeeds: it validates the bundle paths and export config and publishes
+  nothing. The `release_tag` description no longer claims it sets the rolling tag.
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
   the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
+- Documentation works without another repository (#63): caller workflows `examples/workflows/ci.yml`, `nightly.yml`
+  and `tag.yml`; README input tables for both reusable workflows; pinning of workflow and `container_image`;
+  `techdraw_source` and `screenshot_source` reference; correct workflow, job and image tag names, pre-commit
+  install command and example path. `tests/test_docs_examples.py` keeps these correct.
+- A corrupt or unreadable `.FCStd` file now fails the export and `--dry-run` with a specific error that names
+  the file ("corrupt or not a readable FCStd file") and exit code 1, instead of the generic exception traceback.
+  The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in
+  part (with empty bodies) is reported too. A file without read permission gives "cannot read (permission
+  denied)" (#54).
+- Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated: FreeCAD
+  gives the rotation angle in radians, and it was used as degrees (45° became 0.785°). It is now converted to
+  degrees (#64).
 - Spreadsheet BOMs no longer show FreeCAD's leading `'` text marker, keep decimal and text quantities (a bad
   quantity no longer drops that row and all rows after it), keep the `fields` spelling as CSV header
   (`Material` was empty before), write the computed value of formula cells, and read more than eight fields.

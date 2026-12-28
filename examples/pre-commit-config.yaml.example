@@ -1,6 +1,9 @@
+# Copy to .pre-commit-config.yaml in your FreeCAD project, then run:
+#   pre-commit install --hook-type pre-push
+# rev must be v0.6.0 or newer: older versions do not find .freecad_tools/config.yml.
 repos:
   - repo: https://github.com/ebirn/freecad_tools
-    rev: release
+    rev: v0.6.0
     hooks:
       - id: freecad-export
       - id: freecad-export-manual
