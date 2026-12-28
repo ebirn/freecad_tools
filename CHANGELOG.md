@@ -5,7 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- `reusable-publish-release.yml`: a rolling release (`nightly`) is now a prerelease, also when an older run
+  created it as a normal release. GitHub no longer shows it as "Latest", so `/releases/latest` links in a
+  repository with only a nightly stop working.
+
 ### Fixed
+
+- `reusable-publish-release.yml`: each rolling run moves the `nightly` tag to the commit it built, also when the
+  release exists. `dry_run: true` now succeeds: it validates the bundle paths and export config and publishes
+  nothing. The `release_tag` description no longer claims it sets the rolling tag.
 
 - `reusable-publish-release.yml` no longer fails when `bundle_paths` lists a directory: the checksum step hashed
   the listed paths with `sha256sum` directly, which rejects directories. It now checksums every file inside them.
