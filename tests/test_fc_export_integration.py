@@ -661,6 +661,34 @@ class TestMissingBodyIntegration:
         return mock_exit, "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
 
     @skip_if_no_freecad
+    def test_empty_body_fails_export_and_dry_run(self, tmp_path):
+        """A real empty PartDesign::Body has a truthy null shape; it must fail like a missing body."""
+        import FreeCAD
+        import Part
+
+        source = tmp_path / "empty_body.FCStd"
+        output = tmp_path / "plate.3mf"
+        output.write_text("stale 3mf from an earlier run", encoding="utf-8")
+        doc = FreeCAD.newDocument("EmptyBody")
+        try:
+            doc.addObject("PartDesign::Body", "Empty")
+            doc.addObject("Part::Feature", "Box").Shape = Part.makeBox(10, 10, 10)
+            doc.recompute()
+            assert doc.getObject("Empty").Shape.isNull()
+            doc.saveAs(str(source))
+            with patch("fc_export.logger.error") as mock_error:
+                ok = fc_export.export_bodies_to_3mf_with_template(doc, ["Box", "Empty"], str(output), export_name="p")
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+        assert ok is False
+        assert not output.exists()  # the stale file of this item is removed
+        assert "'Empty' has no shape" in "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+        mock_exit, text = self._dry_run([{"name": "p", "source": str(source), "bodies": ["Box", "Empty"]}])
+        mock_exit.assert_called_once_with(1)
+        assert "'Empty' has no shape" in text
+
+    @skip_if_no_freecad
     def test_dry_run_correct_names_passes(self, example_fcstd_file):
         exports = [{"name": "ok", "source": str(example_fcstd_file), "bodies": ["Body", "Sphere"]}]
         mock_exit, text = self._dry_run(exports)

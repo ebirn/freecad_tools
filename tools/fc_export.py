@@ -1367,6 +1367,12 @@ def resolve_object_identifier(doc, identifier):
     return None, None, None
 
 
+def has_shape(obj):
+    """True if obj has a non-null shape. A null Part.TopoShape is truthy, so check isNull()."""
+    shape = getattr(obj, "Shape", None)
+    return shape is not None and not shape.isNull()
+
+
 def find_unresolved_names(doc, names, need_shape=False):
     """Return a problem string for each name that does not resolve in doc (or has no shape)."""
     problems = []
@@ -1374,9 +1380,44 @@ def find_unresolved_names(doc, names, need_shape=False):
         obj, _, _ = resolve_object_identifier(doc, name)
         if obj is None:
             problems.append(f"'{name}' not found")
-        elif need_shape and not (hasattr(obj, "Shape") and obj.Shape):
+        elif need_shape and not has_shape(obj):
             problems.append(f"'{name}' has no shape")
     return problems
+
+
+def find_missing_typed(doc, names, type_id):
+    """Return a problem string for each name with no object of type_id (matched by Name or Label, like the export)."""
+    return [
+        f"'{name}' not found (no {type_id} with that Name or Label)"
+        for name in names
+        if not any(
+            getattr(obj, "TypeId", "") == type_id and name in (obj.Name, getattr(obj, "Label", None))
+            for obj in doc.Objects
+        )
+    ]
+
+
+def find_missing_bom_assembly(doc, assembly_name):
+    """Return a problem list if no Assembly::BomObject matches assembly_name, as extract_bom_from_assembly does."""
+    for obj in doc.Objects:
+        if "BomObject" in str(getattr(obj, "TypeId", "")):
+            parent = getattr(obj, "Parent", None)
+            names = (
+                obj.Name,
+                getattr(obj, "Label", None),
+                getattr(parent, "Name", None),
+                getattr(parent, "Label", None),
+            )
+            if assembly_name in names:
+                return []
+    return [f"'{assembly_name}' not found (no Assembly::BomObject in or named like that assembly)"]
+
+
+def remove_stale_output(output_path):
+    """Remove an output file of a failed item, so that no 3MF from an earlier run is left behind."""
+    if output_path and os.path.exists(output_path):
+        os.remove(output_path)
+        logger.warning(f"Removed stale output of the failed item: {os.path.abspath(output_path)}")
 
 
 def list_available_bodies(doc):
@@ -1939,14 +1980,17 @@ def check_item_names(item):
         if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG:
             shots = (item.get("screenshots") or {}).get("bodies", [])
             problems += [f"screenshots.bodies {p}" for p in find_unresolved_names(doc, shots)]
-        problems += [f"techdraw.pages {p}" for p in find_unresolved_names(doc, resolve_techdraw_pages(item))]
+        pages = resolve_techdraw_pages(item)
+        problems += [f"techdraw.pages {p}" for p in find_missing_typed(doc, pages, "TechDraw::DrawPage")]
         bom_config = item.get("bom") or []
         for bom in [bom_config] if isinstance(bom_config, dict) else bom_config:
             if bom.get("assembly"):
-                problems += [f"bom.assembly {p}" for p in find_unresolved_names(doc, [bom["assembly"]])]
+                problems += [f"bom.assembly {p}" for p in find_missing_bom_assembly(doc, bom["assembly"])]
             if bom.get("source") == "spreadsheet":
                 sheet = bom.get("spreadsheet_name", "BOM")
-                problems += [f"bom.spreadsheet_name {p}" for p in find_unresolved_names(doc, [sheet])]
+                problems += [
+                    f"bom.spreadsheet_name {p}" for p in find_missing_typed(doc, [sheet], "Spreadsheet::Sheet")
+                ]
         problems = [f"Export item '{export_name}': {p} in '{source}'" for p in problems]
         if problems:
             available = ", ".join(list_available_bodies(doc)) or "(none)"
@@ -1963,6 +2007,7 @@ def export_bodies(doc, bodies, output_path, export_name=""):
         logger.error(f"No objects exported from '{output_path}'.")
         return False
     if not report_missing_bodies(doc, body_ids, export_name):
+        remove_stale_output(output_path)
         return False
     output_dir = os.path.dirname(output_path)
     if output_dir:
@@ -1991,6 +2036,8 @@ def export_bodies(doc, bodies, output_path, export_name=""):
 
             logger.debug(f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm")
             mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+            if mesh.CountFacets == 0:
+                raise ValueError("the mesh has 0 facets")
             logger.info(f"Mesh created with {len(mesh.Facets)} facets")
 
             # Write mesh to file
@@ -1998,6 +2045,7 @@ def export_bodies(doc, bodies, output_path, export_name=""):
             logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
         except Exception as e:
             logger.error(f"Export item '{export_name}': failed to export body '{body_id}' from '{doc.FileName}': {e}")
+            remove_stale_output(output_path)
             return False
     return True
 
@@ -2073,6 +2121,7 @@ def export_bodies_to_3mf_with_template(
         parsed_bodies = parse_body_specs(bodies)
         logger.debug(f"Parsed {len(parsed_bodies)} body specifications")
         if not report_missing_bodies(doc, [body_id for body_id, _, _ in parsed_bodies], export_name):
+            remove_stale_output(output_path)
             return False
 
         # Export bodies to STL files
@@ -2108,6 +2157,8 @@ def export_bodies_to_3mf_with_template(
 
                 # Export STL
                 mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+                if mesh.CountFacets == 0:
+                    raise ValueError("the mesh has 0 facets")
                 mesh.write(stl_file)
                 logger.info(f"Created STL for '{obj_label}': {len(mesh.Facets)} facets → {stl_filename}.stl")
 
@@ -2132,6 +2183,7 @@ def export_bodies_to_3mf_with_template(
                 logger.error(
                     f"Export item '{export_name}': failed to create STL for body '{body_id}' from '{doc.FileName}': {e}"
                 )
+                remove_stale_output(output_path)
                 return False
 
         if not stl_files:

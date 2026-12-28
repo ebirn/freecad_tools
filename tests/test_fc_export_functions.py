@@ -1721,13 +1721,12 @@ class _StubObj:
         self.Name = name
         self.Label = label or name
         self.TypeId = type_id
-        if shape:
-            self.Shape = MagicMock()
-            self.Shape.BoundBox.XLength = 10.0
-            self.Shape.BoundBox.YLength = 10.0
-            self.Shape.BoundBox.ZLength = 10.0
-        else:
-            self.Shape = None
+        # Like FreeCAD: Shape is always a truthy TopoShape; an empty one reports isNull() == True.
+        self.Shape = MagicMock()
+        self.Shape.isNull.return_value = not shape
+        self.Shape.BoundBox.XLength = 10.0
+        self.Shape.BoundBox.YLength = 10.0
+        self.Shape.BoundBox.ZLength = 10.0
 
 
 class _StubDoc:
@@ -1794,6 +1793,33 @@ class TestMissingBodiesFailExport:
         text = _error_text(mock_error)
         assert "Broken" in text
         assert "plate" in text
+
+    def test_zero_facet_stl_fails(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        empty_mesh = MagicMock()
+        empty_mesh.CountFacets = 0
+
+        with patch("fc_export.Mesh.Mesh", return_value=empty_mesh):
+            ok, mock_run, mock_error, _ = self._export(doc, ["Good"], tmp_path)
+
+        assert ok is False
+        mock_run.assert_not_called()
+        assert "Good" in _error_text(mock_error) and "0 facets" in _error_text(mock_error)
+
+    def test_failed_item_removes_stale_3mf(self, tmp_path):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        stale = tmp_path / "plate.3mf"
+        stale.write_text("old 3mf from an earlier run", encoding="utf-8")
+        other = tmp_path / "other.3mf"
+        other.write_text("another item", encoding="utf-8")
+
+        with patch("fc_export.logger.warning") as mock_warning:
+            ok, _, _, output = self._export(doc, ["Good", "Typo"], tmp_path)
+
+        assert ok is False
+        assert not output.exists()
+        assert other.exists()
+        assert any("Removed" in str(c.args[0]) and str(stale) in str(c.args[0]) for c in mock_warning.call_args_list)
 
     def test_export_without_template_fails_for_unknown_body(self, tmp_path):
         doc = _StubDoc([_StubObj("Body", "Good")])
@@ -1874,6 +1900,71 @@ class TestDryRunChecksNames:
         text = _error_text(mock_error)
         for name in ("ShotTypo", "PageTypo", "SheetTypo", "AsmTypo"):
             assert name in text
+
+    def test_null_shape_body_fails_dry_run(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [{"name": "one", "source": src, "bodies": ["Empty"]}]
+        docs = [_StubDoc([_StubObj("Empty", shape=False)], src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        assert "'Empty' has no shape" in _error_text(mock_error)
+
+    def test_names_must_have_the_type_the_export_needs(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["Page"]},
+                "bom": [{"source": "spreadsheet"}, {"source": "assembly", "assembly": "Assembly"}],
+            }
+        ]
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("BOM", type_id="Part::Box"),  # right name, not a Spreadsheet::Sheet
+            _StubObj("Page", type_id="Part::Box"),  # right name, not a TechDraw::DrawPage
+            _StubObj("Assembly", type_id="Assembly::AssemblyObject"),  # no Assembly::BomObject for it
+        ]
+        docs = [_StubDoc(objects, src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "bom.spreadsheet_name 'BOM'" in text and "Spreadsheet::Sheet" in text
+        assert "techdraw.pages 'Page'" in text and "TechDraw::DrawPage" in text
+        assert "bom.assembly 'Assembly'" in text and "BomObject" in text
+
+    def test_typed_names_pass_when_types_match(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [
+            {
+                "name": "one",
+                "source": src,
+                "bodies": ["Good"],
+                "techdraw_source": "config",
+                "techdraw": {"pages": ["My Drawing"]},
+                "bom": [{"source": "spreadsheet", "spreadsheet_name": "Parts"}, {"assembly": "Asm"}],
+            }
+        ]
+        bom_obj = _StubObj("BOM001", type_id="Assembly::BomObject")
+        bom_obj.Parent = _StubObj("Assembly", "Asm", type_id="Assembly::AssemblyObject")
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("Spreadsheet", "Parts", type_id="Spreadsheet::Sheet"),
+            _StubObj("Page", "My Drawing", type_id="TechDraw::DrawPage"),
+            bom_obj,
+        ]
+        docs = [_StubDoc(objects, src)]
+
+        mock_exit, mock_error = self._run_dry(exports, docs)
+
+        mock_exit.assert_called_once_with(0)
+        mock_error.assert_not_called()
 
     def test_correct_config_passes_and_writes_nothing(self, tmp_path):
         src = self._source(tmp_path, "a.FCStd")

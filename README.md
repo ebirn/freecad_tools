@@ -1385,7 +1385,8 @@ where freecadcmd.exe
 ### "Body not found" error
 
 A body in `bodies` does not exist in the source document, has no shape, or cannot be exported. The export
-fails with a non-zero exit code and writes no 3MF file for that item. The error names the export item, the
+fails with a non-zero exit code and writes no 3MF file for that item (a 3MF of that item from an earlier run
+is removed). An empty body (null shape) counts as "no shape". The error names the export item, the
 source file and the body, and lists the available bodies as `Label (Name)`. `--dry-run` reports the same
 error for every wrong name of all items in one run.
 
