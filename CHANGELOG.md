@@ -17,6 +17,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   with the part names and the distance over the edge or the shared volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
   README now says correctly that `rotation` turns a body around the document origin with the fixed document
   axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
+- Backward-compatibility regression suite (`tests/test_config_backward_compat.py`, fixtures in
+  `tests/fixtures/legacy_configs/`) that pins legacy config names, `body_source` inference, both rotation formats,
+  both `bom` forms and the removed `param1_name` style. README lists their status in a compatibility table.
 
 ### Changed
 

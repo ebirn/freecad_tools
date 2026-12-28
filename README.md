@@ -566,6 +566,23 @@ If `body_source` is not specified, it is inferred from the `bodies` list:
 
 **Migration**: Add `body_source: config` or `body_source: properties` to your configs to suppress warnings.
 
+#### Config Format Compatibility
+
+`tests/test_config_backward_compat.py` checks each format below against its fixture in
+`tests/fixtures/legacy_configs/`.
+
+| Format | Status | Since / changed in |
+|--------|--------|--------------------|
+| `export_config.yml` in the project root | Supported (last discovery fallback) | v0.1.0 |
+| `.freecad_tools/export.yml` | Supported (second discovery candidate) | v0.1.0; `.freecad_tools/config.yml` preferred since v0.6.0 |
+| `bodies` list without `body_source` | Deprecated: inferred as `config`, warning | v0.3.0 |
+| No or empty `bodies` without `body_source` | Deprecated: inferred as `properties`, warning | v0.3.0 |
+| Euler rotation `rotation: [x, y, z]` | Supported | v0.1.0 |
+| Axis/angle rotation `rotation: {axis: [x, y, z], angle: deg}` | Supported | v0.3.0 |
+| `bom:` as a single mapping | Supported | v0.2.0 |
+| `bom:` as a list of mappings | Supported | v0.3.0 |
+| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list | v0.6.0 |
+
 ---
 
 ### Setting Properties via Macro

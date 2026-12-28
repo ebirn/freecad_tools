@@ -1,0 +1,9 @@
+# Removed in v0.6.0: param1_name/param1_values style for generate_variant_configs.
+# Only the `parameters` list is read; this section generates nothing and prints a removal message.
+macros:
+  generate_variant_configs:
+    spreadsheet_label: VariantData
+    param1_name: PipeDiameter
+    param1_values: "10.1, 10.2"
+    param2_name: HexIndent
+    param2_values: "0.3, 0.5"
