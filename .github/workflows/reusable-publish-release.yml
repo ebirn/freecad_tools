@@ -25,7 +25,8 @@ on:
         default: "run"
         type: string
       dry_run:
-        description: Run export in dry-run mode
+        description: >-
+          Validate bundle paths and the export config only. Creates or changes no tag, release or asset.
         required: false
         default: false
         type: boolean
@@ -50,14 +51,16 @@ on:
         default: "300"
         type: string
       is_rolling_release:
-        description: If true, publish as rolling release (overwrites same tag); if false, publish as versioned release
+        description: >-
+          If true, publish the rolling prerelease "nightly" and move its tag to the built commit;
+          if false, publish a versioned release
         required: false
         default: false
         type: boolean
       release_tag:
         description: >-
-          Release tag (for versioned releases, or explicit tag name for rolling release).
-          If empty and is_rolling_release=false, infers from git tag.
+          Tag of a versioned release. If empty, uses the pushed git tag.
+          Ignored when is_rolling_release=true: a rolling release always uses "nightly".
         required: false
         default: ""
         type: string
@@ -76,6 +79,14 @@ on:
         required: false
         default: "generated"
         type: string
+      asset_paths:
+        description: >-
+          Glob patterns (space- or newline-separated, relative to the repository root) of files to attach
+          to the release as separate assets, for example "prints/*.3mf docs/*.pdf". Every pattern must match
+          a file. On a rolling release, assets that this run did not upload are deleted.
+        required: false
+        default: ""
+        type: string
 
 jobs:
   validate-release-readiness:
@@ -86,9 +97,11 @@ jobs:
 
       - name: Validate bundle paths and generate checksums
         shell: bash
+        env:
+          BUNDLE_PATHS: ${{ inputs.bundle_paths }}
         run: |
           set -euo pipefail
-          bundle_paths="${{ inputs.bundle_paths }}"
+          bundle_paths="$BUNDLE_PATHS"
           missing_bundle_paths=()
           for p in $bundle_paths; do
             if [[ ! -e "$p" ]]; then
@@ -128,6 +141,14 @@ jobs:
   publish-release:
     runs-on: ${{ inputs.runner }}
     needs: validate-export-config
+    # A dry run has no export artifact to publish and must not change the release.
+    if: ${{ inputs.dry_run != true }}
+    # Two runs for the same release must not interleave their tag, notes and asset changes.
+    concurrency:
+      group: >-
+        publish-release-${{ github.repository }}-${{
+        inputs.is_rolling_release && 'nightly' || inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -146,10 +167,23 @@ jobs:
 
       - name: Determine release tag and metadata
         shell: bash
+        env:
+          IS_ROLLING: ${{ inputs.is_rolling_release }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          BUNDLE_NAME: ${{ inputs.bundle_name }}
         run: |
           set -euo pipefail
-          is_rolling="${{ inputs.is_rolling_release }}"
-          release_tag="${{ inputs.release_tag }}"
+          # These values go to $GITHUB_ENV, where a newline would start a new variable.
+          for input in release_tag bundle_name; do
+            value="$RELEASE_TAG_INPUT"
+            [[ "$input" == bundle_name ]] && value="$BUNDLE_NAME"
+            if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+              echo "Input ${input} must not contain a newline" >&2
+              exit 1
+            fi
+          done
+          is_rolling="$IS_ROLLING"
+          release_tag="$RELEASE_TAG_INPUT"
 
           if [[ "$is_rolling" == "true" ]]; then
             # Rolling release: use "nightly" tag
@@ -178,6 +212,7 @@ jobs:
             echo "RELEASE_TAG=${release_tag}"
             echo "BUNDLE_SUFFIX=${bundle_suffix}"
             echo "RELEASE_TITLE=${release_title}"
+            echo "IS_ROLLING=${is_rolling}"
           } >> "$GITHUB_ENV"
 
           {
@@ -197,13 +232,18 @@ jobs:
 
       - name: Build release bundle and notes
         shell: bash
+        env:
+          BUNDLE_NAME: ${{ inputs.bundle_name }}
+          BUNDLE_PATHS: ${{ inputs.bundle_paths }}
+          GENERATED_PATHS: ${{ inputs.generated_paths }}
+          ASSET_PATHS: ${{ inputs.asset_paths }}
         run: |
           set -euo pipefail
-          bundle_base="${{ inputs.bundle_name }}${BUNDLE_SUFFIX}"
+          bundle_base="${BUNDLE_NAME}${BUNDLE_SUFFIX}"
           bundle_base="${bundle_base%.tar.gz}"
           bundle_base="${bundle_base%.zip}"
-          bundle_paths="${{ inputs.bundle_paths }}"
-          generated_paths="${{ inputs.generated_paths }}"
+          bundle_paths="$BUNDLE_PATHS"
+          generated_paths="$GENERATED_PATHS"
 
           include_paths=()
           missing_bundle_paths=()
@@ -227,6 +267,68 @@ jobs:
               include_paths+=("$p")
             fi
           done
+
+          # Release assets have no folders: stage each selected file under the name GitHub stores.
+          # GitHub renames special characters, so use only characters it keeps as they are; no leading
+          # dash, so gh never reads the name as a flag.
+          # Plain arrays, no associative ones: macOS runners have bash 3.2.
+          asset_name() {
+            printf '%s' "$1" | LC_ALL=C sed -E 's/[^A-Za-z0-9._-]+/./g; s/\.+/./g; s/^[.-]+//; s/\.+$//'
+          }
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          asset_names=("$(asset_name "${bundle_base}.tar.gz")" "$(asset_name "${bundle_base}.zip")")
+          asset_srcs=("dist/${bundle_base}.tar.gz" "dist/${bundle_base}.zip")
+          repo_root="$(pwd -P)"
+          mkdir -p dist/assets
+          set -f
+          # shellcheck disable=SC2206 # split on spaces and newlines, glob below
+          patterns=($ASSET_PATHS)
+          set +f
+          shopt -s nullglob
+          for pattern in ${patterns[@]+"${patterns[@]}"}; do
+            if [[ "$pattern" == /* || "/$pattern/" == */../* ]]; then
+              printf 'asset_paths pattern must be relative and inside the repository: %s\n' "$pattern" >&2
+              exit 1
+            fi
+            matched=0
+            for f in $pattern; do
+              [[ -f "$f" ]] || continue
+              matched=1
+              # A symlink could publish a file from outside the checkout (for example a secret).
+              if [[ -L "$f" || "$(cd "$(dirname -- "$f")" && pwd -P)/" != "$repo_root/"* ]]; then
+                printf 'asset_paths file is a symlink or outside the repository: %s\n' "$f" >&2
+                exit 1
+              fi
+              name="$(asset_name "$(basename -- "$f")")"
+              if [[ -z "$name" ]]; then
+                printf 'asset_paths file has no usable asset name (GitHub keeps only A-Z a-z 0-9 . _ -): %s\n' \
+                  "$f" >&2
+                exit 1
+              fi
+              duplicate=0
+              for i in "${!asset_names[@]}"; do
+                # Case-insensitive: on macOS runners the staged copies would overwrite each other.
+                [[ "$(lower "${asset_names[$i]}")" == "$(lower "$name")" ]] || continue
+                duplicate=1
+                if [[ "${asset_srcs[$i]}" != "$f" ]]; then
+                  printf 'Asset name collision: "%s" and "%s" would both be stored as "%s"\n' \
+                    "${asset_srcs[$i]}" "$f" "$name" >&2
+                  exit 1
+                fi
+              done
+              (( duplicate )) && continue
+              asset_names+=("$name")
+              asset_srcs+=("$f")
+              cp -- "$f" "dist/assets/$name"
+            done
+            if (( matched == 0 )); then
+              printf 'asset_paths pattern matches no file: %s\n' "$pattern" >&2
+              exit 1
+            fi
+          done
+          shopt -u nullglob
+          printf '%s\n' "${asset_names[@]}" > dist/asset-names.txt
+
           include_paths+=("dist/release-metadata.txt")
           include_paths+=("dist/checksums.sha256")
           printf 'Including bundle paths:\n%s\n' "${include_paths[*]}"
@@ -239,8 +341,7 @@ jobs:
             echo "Generated by reusable workflow in ebirn/freecad_tools."
             echo
             echo "## Assets"
-            echo "- ${bundle_base}.tar.gz"
-            echo "- ${bundle_base}.zip"
+            printf -- '- %s\n' "${asset_names[@]}"
             echo
             echo "## Checksums"
             echo '```'
@@ -248,7 +349,7 @@ jobs:
             echo '```'
             echo
             echo "## Validation"
-            echo "- export workflow completed (dry_run=${{ inputs.dry_run }})"
+            echo "- export workflow completed"
           } > dist/release-notes.md
 
           echo "BUNDLE_BASE=${bundle_base}" >> "$GITHUB_ENV"
@@ -257,19 +358,66 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          release_args=()
+          if [[ "$IS_ROLLING" == "true" ]]; then
+            release_args=(--prerelease)
+            # GitHub does not move the tag of an existing release: move it to the built commit.
+            # Only HTTP 404 means "no tag"; any other lookup error must not skip the move.
+            if lookup_error="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>&1 >/dev/null)"; then
+              if ! gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" \
+                -f "sha=${GITHUB_SHA}" -F force=true >/dev/null; then
+                {
+                  echo "GitHub rejected moving tag '${RELEASE_TAG}' to ${GITHUB_SHA} (its message is above)."
+                  echo "Possible causes: a tag ruleset or protected tag, an immutable release, a token without"
+                  echo "contents: write, or commits since the last '${RELEASE_TAG}' that change .github/workflows."
+                  echo "Recovery: delete the release and its tag once, then run this workflow again:"
+                  echo "  gh release delete ${RELEASE_TAG} --cleanup-tag --yes --repo ${GITHUB_REPOSITORY}"
+                } >&2
+                exit 1
+              fi
+            elif [[ "$lookup_error" == *"HTTP 404"* ]]; then
+              release_args+=(--target "$GITHUB_SHA")
+            else
+              printf 'Could not look up tag %s:\n%s\n' "$RELEASE_TAG" "$lookup_error" >&2
+              exit 1
+            fi
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --notes-file dist/release-notes.md
+            gh release edit "$RELEASE_TAG" --notes-file dist/release-notes.md ${release_args[@]+"${release_args[@]}"}
           else
             gh release create "$RELEASE_TAG" \
               --title "$RELEASE_TITLE" \
-              --notes-file dist/release-notes.md
+              --notes-file dist/release-notes.md \
+              ${release_args[@]+"${release_args[@]}"}
           fi
 
-      - name: Upload release asset
+      - name: Upload release assets
         shell: bash
+        env:
+          ASSET_PATHS: ${{ inputs.asset_paths }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           gh release upload "$RELEASE_TAG" \
             "dist/${BUNDLE_BASE}.tar.gz" \
             "dist/${BUNDLE_BASE}.zip" \
+            dist/assets/* \
             --clobber
+
+          # Only the rolling release that this run publishes is cleaned up, after all uploads succeeded.
+          if [[ "$IS_ROLLING" != "true" || -z "${ASSET_PATHS//[[:space:]]/}" ]]; then
+            exit 0
+          fi
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > dist/current-assets.txt
+          missing="$(grep -vxF -f dist/current-assets.txt dist/asset-names.txt || true)"
+          if [[ -n "$missing" ]]; then
+            printf 'Uploaded asset missing on release %s, deleting no stale assets:\n%s\n' \
+              "$RELEASE_TAG" "$missing" >&2
+            exit 1
+          fi
+          stale="$(grep -vxF -f dist/asset-names.txt dist/current-assets.txt || true)"
+          while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            echo "Deleting stale asset '$name' from release '$RELEASE_TAG'"
+            gh release delete-asset --yes -- "$RELEASE_TAG" "$name"
+          done <<< "$stale"

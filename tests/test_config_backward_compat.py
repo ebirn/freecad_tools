@@ -171,9 +171,8 @@ class TestBomFormats:
 
         bom = exports[0]["bom"]
         assert [b["assembly"] for b in bom] == ["AssemblyA", "AssemblyB"]
-        # Current behaviour: load_config leaves list entries untouched; the BOM step joins them with the
-        # project root later (and ignores output_root, unlike the single-mapping form).
-        assert [b["output"] for b in bom] == ["docs/bom_a.csv", "docs/bom_b.csv"]
+        # Each entry is resolved like the single-mapping form: below the output root (here the project root).
+        assert [b["output"] for b in bom] == [str(root / "docs" / "bom_a.csv"), str(root / "docs" / "bom_b.csv")]
 
 
 class TestRemovedFormats:
@@ -202,11 +201,14 @@ class TestDryRunCli:
             ("bodies_without_body_source.yml", "inferring 'config'"),
             ("empty_bodies_without_body_source.yml", "defaulting to 'properties' mode"),
             ("rotation_formats.yml", None),
-            ("bom_list.yml", None),
+            # bom_list.yml is not here: the dry run checks that the named assemblies exist (#62),
+            # and the example file has none. TestBomFormats covers the list format.
         ],
     )
     def test_dry_run_accepts_legacy_config(self, project, fixture, expected_warning):
         root = project(fixture)
+        # The dry run opens the source file and checks the body names (#62), so it needs a real document.
+        shutil.copy(_repo_root / "examples" / "example.FCStd", root / "part.FCStd")
         cmd = [sys.executable, str(_repo_root / "tools" / "export.py"), "--dry-run"]
         if not (FIXTURES / fixture).is_dir():
             cmd.append(fixture)
