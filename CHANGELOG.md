@@ -11,6 +11,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
   before the release changes. A rolling `nightly` run deletes the assets it did not upload.
   Symlinks, absolute patterns and `..` patterns are rejected, so no file from outside the checkout is published.
+- Optional `plate: {size: [x, y]}` on an export item: the export and `--dry-run` fail before the 3MF file is
+  written if a part lies outside the bed in X/Y after rotation and position, or if two parts share volume.
+  All problems of an item, including missing bodies, are reported together (the dry run covers all items),
+  with the part names and the distance over the edge or the shared volume. Also covers `body_source: properties` and repeated bodies. Without `plate`, nothing changes. The
+  README now says correctly that `rotation` turns a body around the document origin with the fixed document
+  axes (`Rz · Ry · Rx` for Euler) and `position` moves it from its place in the document (#64).
 
 ### Changed
 
@@ -40,6 +46,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   The file is checked as a zip archive before FreeCAD opens it, so a truncated file that FreeCAD would load in
   part (with empty bodies) is reported too. A file without read permission gives "cannot read (permission
   denied)" (#54).
+- Bodies with an `ExportRotation` property (`body_source: properties`) were exported almost unrotated: FreeCAD
+  gives the rotation angle in radians, and it was used as degrees (45° became 0.785°). It is now converted to
+  degrees (#64).
 
 ## [v0.6.0] - 2026-06-02
 

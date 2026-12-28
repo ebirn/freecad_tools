@@ -2071,5 +2071,199 @@ class TestCorruptFcstd:
         assert fc_export.check_fcstd_readable(str(path)) is None
 
 
+class TestPlateBedCheck:
+    """Bed limit check on bounding boxes after the 3MF transform (#64)."""
+
+    @staticmethod
+    def _bbox(xmin, xmax, ymin, ymax):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(XMin=xmin, XMax=xmax, YMin=ymin, YMax=ymax)
+
+    def test_part_inside_bed_passes(self):
+        assert fc_export.bed_problems("Box", self._bbox(0, 180, 0, 180), [180, 180]) == []
+
+    def test_part_5mm_over_edge_names_part_and_distance(self):
+        problems = fc_export.bed_problems("Box", self._bbox(165, 185, 10, 30), [180, 180])
+        assert len(problems) == 1
+        assert "'Box'" in problems[0]
+        assert "5.00 mm" in problems[0]
+
+    def test_reports_every_edge(self):
+        problems = fc_export.bed_problems("Big", self._bbox(-1, 181, -2, 182), [180, 180])
+        assert len(problems) == 4
+
+    def _main(self, tmp_path, item, plate_problems):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {"name": "plate", "source": str(source), "output": str(tmp_path / "plate.3mf"), **item}
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.resolve_template_path", return_value="template.3mf"),
+            patch("fc_export.get_export_metadata", return_value={}),
+            patch("fc_export.check_plate", return_value=plate_problems) as mock_check,
+            patch("fc_export.export_bodies_to_3mf_with_template", return_value=False) as mock_export,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        return mock_check, mock_export, mock_exit, _error_text(mock_error)
+
+    def test_plate_problems_fail_before_3mf_is_written(self, tmp_path):
+        mock_check, mock_export, mock_exit, text = self._main(
+            tmp_path, {"bodies": ["Body"], "plate": {"size": [180, 180]}}, ["part 'Body' is 5.00 mm over the bed"]
+        )
+        mock_check.assert_called_once()
+        mock_export.assert_not_called()
+        mock_exit.assert_called_once_with(1)
+        assert "5.00 mm" in text and "plate" in text
+
+    def test_without_plate_no_check_runs(self, tmp_path):
+        mock_check, mock_export, _, _ = self._main(tmp_path, {"bodies": ["Body"]}, [])
+        mock_check.assert_not_called()
+        mock_export.assert_called_once()
+
+    def test_dry_run_runs_plate_check(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {"name": "plate", "source": str(source), "bodies": ["Body"], "plate": {"size": [180, 180]}}
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["parts 'A' and 'B' overlap"]) as mock_check,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_check.assert_called_once()
+        mock_exit.assert_called_once_with(1)
+        assert "overlap" in _error_text(mock_error)
+
+    def test_dry_run_plate_check_uses_property_bodies(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        body = _StubObj("Body")
+        body.ExportTo3MF = True
+        body.ExportCount = 2
+        body.ExportRotation = None
+        item = {"name": "plate", "source": str(source), "_body_source": "properties", "plate": {"size": [180, 180]}}
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([body], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=[]) as mock_check,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(0)
+        checked_bodies = mock_check.call_args.args[1]
+        assert [spec["body"] for spec in checked_bodies] == ["Body", "Body"]
+
+
+class TestPlateReviewFixes:
+    """Review fixes for the plate check (#64)."""
+
+    def test_dry_run_runs_plate_check_also_with_a_name_problem(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        item = {
+            "name": "plate",
+            "source": str(source),
+            "bodies": ["Body", "Missing"],
+            "plate": {"size": [180, 180]},
+        }
+        with (
+            patch.object(fc_export, "dry_run_mode", True),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["part 'Body' is 5.00 mm over the bed edge"]),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        text = _error_text(mock_error)
+        assert "'Missing' not found" in text
+        assert "5.00 mm" in text
+
+    def test_export_reports_missing_body_and_plate_problem_together(self, tmp_path):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        output = tmp_path / "plate.3mf"
+        output.write_text("stale", encoding="utf-8")
+        item = {
+            "name": "plate",
+            "source": str(source),
+            "output": str(output),
+            "bodies": ["Body", "Missing"],
+            "plate": {"size": [180, 180]},
+        }
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=_StubDoc([_StubObj("Body")], str(source))),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.check_plate", return_value=["part 'Body' is 5.00 mm over the bed edge"]),
+            patch("fc_export.export_bodies_to_3mf_with_template") as mock_export,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+        mock_exit.assert_called_once_with(1)
+        mock_export.assert_not_called()
+        text = _error_text(mock_error)
+        assert "'Missing' not found" in text
+        assert "5.00 mm" in text
+        assert not output.exists()  # stale 3MF of the failed item is removed
+
+    def test_non_numeric_transform_is_a_config_error(self):
+        doc = _StubDoc([_StubObj("Body", "Good")])
+        problems = fc_export.check_plate(doc, [{"body": "Good", "rotation": [0, 0, "90"]}], [180, 180])
+        assert len(problems) == 1
+        assert "'Good'" in problems[0] and "rotation" in problems[0] and "number" in problems[0]
+
+    def test_small_overlap_volume_is_shown(self):
+        assert fc_export.format_volume(0.002) == "0.002"
+        assert fc_export.format_volume(1000.0) == "1000.00"
+
+    def test_export_rotation_angle_is_converted_from_radians(self):
+        import math
+
+        obj = MagicMock()
+        obj.Name = "Body"
+        obj.ExportCount = 1
+        obj.ExportRotation.Axis.x, obj.ExportRotation.Axis.y, obj.ExportRotation.Axis.z = 0.0, 0.0, 1.0
+        obj.ExportRotation.Angle = math.pi / 4  # FreeCAD gives radians
+
+        props = fc_export.get_body_export_properties(obj)
+
+        assert props["rotation"] == {"axis": [0.0, 0.0, 1.0], "angle": pytest.approx(45.0)}
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

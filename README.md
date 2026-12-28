@@ -612,7 +612,7 @@ Position bodies exactly where they should be without manual adjustment.
 
 **Euler Format** (existing, backward compatible):
 ```yaml
-rotation: [0, 0, 45]  # [X, Y, Z] degrees, intrinsic XYZ order
+rotation: [0, 0, 45]  # [X, Y, Z] degrees around the fixed document axes: X first, then Y, then Z
 ```
 
 **Axis+Angle Format** (NEW - matches FreeCAD GUI):
@@ -652,16 +652,59 @@ export:
 - ✅ Supports multiple copies with different positions
 - ✅ Axis+Angle format matches FreeCAD Properties panel display
 
-**Rotation Details**:
-- Euler: `rotation: [X, Y, Z]` - degrees around each axis, intrinsic XYZ order
-- Axis+Angle: `rotation: {axis: [x, y, z], angle: deg}` - direction vector + angle
-- Example Euler: `[45, 0, 0]` = 45° around body's X-axis
-- Example Axis+Angle: `{axis: [0, 0, 1], angle: 90}` = 90° around Z-axis
+**How rotation and position work**:
 
-**Position Details**:
-- `position: [X, Y, Z]` - millimeter offset from origin
-- Example: `[10, 0, 0]` = 10mm in positive X direction
-- Example: `[0, 20, 5]` = 20mm in Y, 5mm in Z
+The body is exported with the coordinates of its own shape: its `Shape` with the body's own Placement. The
+Placement of an `App::Part` container that holds the body is not applied. Then the transform is applied:
+
+1. `rotation` turns the body around the **document origin** (not around the part), using the fixed document
+   axes.
+2. `position` then moves the body by an offset in mm from its place in the document (not from the origin).
+
+- Euler: `rotation: [X, Y, Z]` - degrees around the document X, Y and Z axes, applied X first, then Y, then Z
+  (rotation matrix `Rz · Ry · Rx`)
+- Axis+Angle: `rotation: {axis: [x, y, z], angle: deg}` - direction vector through the document origin + angle
+- Example Euler: `[45, 0, 0]` = 45° around the document X-axis
+- Example Axis+Angle: `{axis: [0, 0, 1], angle: 90}` = 90° around the document Z-axis
+- Example position: `[10, 0, 0]` = 10 mm further in +X than the body is in the document
+
+Example for a body that is not at the origin: in `examples/example.FCStd`, the body `Body` (label "Cube") lies
+at X 94..144, Y 0..50 in the document.
+
+```yaml
+bodies:
+  - body: Body
+    rotation: [0, 0, 90]     # turns around the origin: now X -50..0, Y 94..144
+    position: [160, 0, 0]    # moves by +160 mm in X: now X 110..160, Y 94..144
+```
+
+**Print plate check** (optional): with `plate`, the export checks the placed parts before it writes the 3MF
+file.
+
+```yaml
+export:
+  - name: Plate
+    source: example.FCStd
+    bodies:
+      - body: Body
+        rotation: [0, 0, 90]
+        position: [160, 0, 0]
+      - body: Body001
+        position: [50, 50, 50]
+    plate:
+      size: [180, 180]    # usable bed in mm, corner at 0,0
+```
+
+- Each part must lie inside the bed in X and Y after rotation and position.
+- No two parts may share volume. Parts whose bounding boxes overlap but whose volumes do not (for example
+  nested L-shaped parts) pass.
+- On a problem the export fails and writes no 3MF file. The error names the parts and gives the distance over
+  the edge or the shared volume. All problems of an item (plate problems and missing bodies) are reported
+  together. A real export stops at the first item that fails; `--dry-run` makes the same checks and reports
+  the problems of all items.
+- The check also covers `body_source: properties` and repeated bodies (`ExportCount`).
+- Not checked: part height, parts above the bed, distance between parts, brim and skirt. Without `plate`,
+  nothing is checked.
 
 ---
 
@@ -1101,6 +1144,10 @@ export:
 
     # Output location (optional, defaults to prints/{name}.3mf)
     output: prints/MyExport.3mf
+
+    # Print plate check (optional): fail if a part is off the bed in X/Y or two parts share volume
+    plate:
+      size: [180, 180]                    # usable bed in mm, corner at 0,0
 
     # Preserve printer settings from template (optional)
     template: template_print_settings.3mf
