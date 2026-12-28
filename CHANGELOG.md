@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
+  another repository, with a block to copy into that repository's `AGENTS.md` (#46).
 - `reusable-publish-release.yml`: new input `asset_paths` attaches selected files (for example 3MF plates, BOM
   CSV and PDF) as separate release assets. A pattern without a match or an asset name collision fails the job
   before the release changes. A rolling `nightly` run deletes the assets it did not upload.

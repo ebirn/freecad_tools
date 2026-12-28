@@ -314,3 +314,92 @@ def test_readme_input_table_matches_workflow(workflow_name):
     assert sorted(rows) == sorted(inputs)
     for name, spec in inputs.items():
         assert rows[name] == _doc_default(spec.get("default", "")), f"{workflow_name}: default of {name}"
+
+
+# --- AGENTS.md guide for consumer repositories (issue #46) ----------------
+
+CONSUMER_HEADING = "## Agents in consumer repositories"
+
+
+def _consumer_guide():
+    """Text of the consumer guide section, up to the next level-2 heading outside a code fence."""
+    start = AGENTS.index(CONSUMER_HEADING)
+    lines, in_fence = [], False
+    for line in AGENTS[start:].splitlines()[1:]:
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _tools_source():
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "tools").glob("*.py")))
+
+
+def test_consumer_guide_options_exist_in_cli():
+    help_text = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "export.py"), "--help"], capture_output=True, text=True, check=True
+    ).stdout
+    options = set(re.findall(r"(?<![\w-])(--[a-z][\w-]*|-v)\b", _consumer_guide()))
+    assert {"--doctor", "--json", "--dry-run", "--list-exports", "--name", "--output-root"} <= options
+    missing = sorted(o for o in options if not re.search(rf"(?<![\w-]){re.escape(o)}\b", help_text))
+    assert not missing, f"consumer guide names unknown export.py options: {missing}"
+
+
+def test_consumer_guide_env_vars_are_read_by_tools():
+    names = set(re.findall(r"`(FREECAD_[A-Z0-9_]+)`", _consumer_guide()))
+    assert {"FREECAD_CMD", "FREECAD_GUI_BINARY", "FREECAD_TOOLS_OUTPUT_ROOT", "FREECAD_TOOLS_LOG_LEVEL"} <= names
+    source = _tools_source()
+    missing = sorted(n for n in names if f'"{n}"' not in source)
+    assert not missing, f"consumer guide names env vars that tools/ does not read: {missing}"
+
+
+def test_consumer_guide_paths_exist():
+    paths = set(re.findall(r"`((?:tools|examples)/[\w./-]+\.\w+)`", _consumer_guide()))
+    assert "tools/config.schema.json" in paths
+    assert not sorted(p for p in paths if not (ROOT / p).exists())
+
+
+def test_consumer_guide_config_names_match_code():
+    guide = _consumer_guide()
+    assert ", ".join(fc_export.get_config_candidates()) in guide.replace(" (legacy)", "").replace("`", "")
+    schema = __import__("json").loads((ROOT / "tools" / "config.schema.json").read_text(encoding="utf-8"))
+    for key in schema["properties"]:
+        assert f"`{key}`" in guide, f"top-level key {key} missing from the consumer guide"
+
+
+def test_consumer_guide_doctor_json_matches_code(monkeypatch):
+    import doctor  # noqa: PLC0415
+
+    guide = _consumer_guide()
+    keys = re.search(r"Each entry has the keys ((?:`\w+`(?:, )?)+)\.", guide)
+    assert keys, "the guide must name the doctor JSON keys"
+    assert re.findall(r"`(\w+)`", keys.group(1)) == list(doctor._check("x", "ok", ""))
+    for status in ("ok", "warn", "missing"):
+        assert f"`{status}`" in guide
+    # every check name the code can report is in the table, and no other
+    for name in ("find_freecadcmd", "find_freecad_gui_binary"):
+        monkeypatch.setattr(doctor.binary_discovery, name, lambda *a, **k: None)
+    monkeypatch.setattr(doctor.binary_discovery, "find_slicer_binary", lambda *a, **k: None)
+    reported = {c["name"] for c in doctor.run_checks(None)}
+    table = set()
+    for row in re.findall(r"^\| (`[a-z0-9_`, ]+`) \|", guide, flags=re.M):
+        table |= set(re.findall(r"`(\w+)`", row))
+    assert table - {"name"} == reported  # "name" is the header cell
+
+
+def test_consumer_guide_readme_references_exist():
+    headings = set(re.findall(r"^#+ (.+?)\s*$", README, flags=re.M))
+    refs = []
+    for group in re.findall(r'README\.md ((?:"[^"]+"(?:,| and)?\s*)+)', _consumer_guide()):
+        refs += [" ".join(r.split()) for r in re.findall(r'"([^"]+)"', group)]
+    assert refs
+    missing = sorted(r for r in refs if r not in headings)
+    assert not missing, f"consumer guide names README headings that do not exist: {missing}"
+
+
+def test_consumer_guide_link_anchor_matches_heading():
+    anchor = CONSUMER_HEADING[3:].lower().replace(" ", "-")
+    assert f"AGENTS.md#{anchor}" in _consumer_guide()

@@ -3,6 +3,9 @@
 Guidance for coding agents that work in this repository. User documentation is in `README.md`. Task tracking
 is in GitHub Issues and the Development project, not in this file.
 
+An agent that uses freecad_tools in another repository reads only "Agents in consumer repositories" at the end
+of this file. All other sections are for agents that change freecad_tools itself.
+
 ## Project overview
 
 `freecad_tools` exports FreeCAD (`.FCStd`) designs to 3MF for 3D printing (PrusaSlicer, OrcaSlicer). It also
@@ -377,3 +380,180 @@ Do this only when the operator asks for a release.
 
 For library documentation (PyYAML, lib3mf, jsonschema, ruff, pylint), use an up-to-date source such as the
 Context7 MCP server before relying on memory. FreeCAD is an external application, not a pip package.
+
+## Agents in consumer repositories
+
+Audience: an agent that works in a consumer repository, which uses freecad_tools to export its own FreeCAD
+designs. You do not need the source of freecad_tools. Operator setup is in README.md "Reusable GitHub Workflows
+(for Consumer Repos)" and "Publishing Runbooks (Operator Guide)".
+
+To give the agents of a consumer repository this guide, copy this block into its `AGENTS.md`. Replace `main`
+with the release tag that the repository pins:
+
+```markdown
+## FreeCAD exports
+
+This repository exports its FreeCAD designs with freecad_tools. Before you change
+`.freecad_tools/config.yml`, a `.FCStd` file or a workflow that calls freecad_tools, read and follow
+https://github.com/ebirn/freecad_tools/blob/main/AGENTS.md#agents-in-consumer-repositories
+```
+
+### Command and project root
+
+The CLI is `freecad-export` (`pip install freecad-tools`). `python3 <freecad_tools>/tools/export.py` is the same
+command. Run it from the repository root. The project root is the current directory, or
+`FREECAD_TOOLS_PROJECT_ROOT`. Relative paths in the config (`source`, `output`, `template`) resolve against the
+project root, not against the config file. Log lines go to stderr and to `fc_export.log` in the current
+directory.
+
+### Check the environment
+
+Run `freecad-export --doctor --json`. Add `--config PATH` if the config is not in a discovery location. stdout
+is a JSON list. Each entry has the keys `name`, `status`, `detail`, `hint`. Parse stdout only: warnings go to
+stderr.
+
+- `status`: `ok`, `warn` (an optional check failed) or `missing` (a required check failed).
+- Exit code: 0 if no entry is `missing`, else 1.
+
+| `name` | Required when | Fix for `missing` |
+|--------|---------------|-------------------|
+| `python` | always | Use Python 3.10 or later. |
+| `freecadcmd` | always | Install FreeCAD, or set `FREECAD_CMD` to the freecadcmd executable. |
+| `freecad_gui` | an item has `techdraw` or `screenshots` | Set `FREECAD_GUI_BINARY` to the FreeCAD GUI executable. |
+| `lib3mf` | a config was found | Install freecad-tools into the Python that runs `freecad-export`. |
+| `slicer_prusa`, `slicer_orca` | an enabled slicer runs after the export | Install the slicer, or set `slicer.binary` in the config. |
+| `config` | always | Fix the path or the YAML. The `detail` names the problem. |
+
+Example entry: `{"name": "config", "status": "missing", "detail": "not found: /repo/nope.yml", "hint": "Check
+the --config path"}`. If an override does not name an executable file, the tool ignores it and searches the
+default paths. stderr then shows `FREECAD_CMD=/nonexistent is not an executable file; falling back to
+auto-discovery`.
+
+### Safe loop
+
+1. Edit the config.
+2. Run `freecad-export --dry-run`. It validates the config against the schema, opens each source document,
+   checks every configured name and the print plate, and reports all problems. It writes no output file, only
+   `fc_export.log`. Exit 0 means valid. Exit 1 means that at least one `ERROR` line names a problem.
+3. Run `freecad-export --list-exports` to see the item names. They are log lines on stderr (`INFO - <name>`).
+   Exit 0.
+4. Run `freecad-export --name X` to export one item. An unknown name logs `No export item found with name 'X'`
+   and exits 1.
+5. Run `freecad-export` to export all items.
+6. Check the exit code and that each output file exists.
+
+Exit 0 means that every item wrote its 3MF. Exit 1 means that the run stopped at the first failed item: that
+item has no 3MF (an old one is removed), and the items after it did not run.
+
+Only `--dry-run` runs the schema check. A plain export accepts a config that fails it: an invalid rotation only
+logs `Invalid rotation (expected 3 values): [0, 0]`, the body is exported without rotation, and the exit code is
+0. Run `--dry-run` after each config change.
+
+Other options: `--slicer-dry-run` builds slicer commands without running them. `--gui-only` runs only TechDraw
+and screenshots (no 3MF). `--screenshots-only` runs only screenshots. `--output-root PATH` moves all outputs. `-v`
+logs debug lines, among them how each name resolved.
+
+### Errors and fixes
+
+Messages are quoted from real runs; `<file>` stands for the absolute path.
+
+| Message | Fix |
+|---------|-----|
+| `body 'Cub' not found in '<file>'`, followed by `available bodies in '<file>': Cube (Body), Sphere (Body001)` | Use a name from the list. Each entry is `Label (Name)`. |
+| `body 'Origin' has no shape in '<file>'` | Name a body with a solid, not a helper object. |
+| `source file does not exist: <file>` | Correct `source`. It is relative to the project root. |
+| `cannot open '<file>': the file is corrupt or not a readable FCStd file (not a complete zip archive)` | Restore the file from git, or ask the operator for a good copy. Do not repair it. |
+| `part 'Cube001' is 67.50 mm over the bed edge at X max (bed 5 x 5 mm)` | Change `position` or `rotation`, or correct `plate.size`. |
+| `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
+| `Config schema error: <root>: 'exports' does not match any of the regexes: '^x-' (allowed top-level keys: ...)` | Correct the key. Start your own top-level keys with `x-`. |
+| `Config schema error: export[0].bodies[1].rotation: [0, 0] is too short` | Correct the value at that path: item 0 of `export`, entry 1 of its `bodies`. |
+| `Config file not found. Tried: .freecad_tools/config.yml, .freecad_tools/export.yml, export_config.yml` | Run from the repository root, or pass `--config PATH`. |
+| `FreeCAD interpreter not found. Checked paths:` | Run `--doctor`, then set `FREECAD_CMD`. |
+| `FreeCAD GUI binary not found. TechDraw PDF export requires the GUI binary.` | Set `FREECAD_GUI_BINARY`. |
+
+A name is matched against object Names first, then against Labels (case-sensitive). The match can be an object
+that is not the body you mean. In `examples/example.FCStd`, `Sphere` is the Label of body `Body001`, but it is
+also the Name of a sphere feature, so `Sphere` exports the feature. The plate check and `-v` (`Resolved 'Sphere'
+as Name → Sphere (Label: Sphere001)`) show the Label of the object that matched. Use the Name from the "available
+bodies" list when a Label could also be a Name.
+
+### Troubleshooting order
+
+1. If the exit code is not 0, read the `ERROR` lines in stderr or in `fc_export.log`.
+2. If an `ERROR` line names FreeCAD, lib3mf or a slicer, run `freecad-export --doctor --json` and fix each
+   `missing` entry.
+3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
+4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
+   change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`,
+   `Invalid rotation ...`. A missing template only logs `INFO - Template '<file>' not found, using default:
+   .../default.3mf`.
+5. Run again with `-v` to see how each name resolved.
+
+### Config, output root and schema
+
+- Discovery order: `.freecad_tools/config.yml`, `.freecad_tools/export.yml` (legacy), `export_config.yml`
+  (legacy). `--config PATH` or a positional path skips discovery.
+- Top-level keys: `export`, `output_root`, `printables`, `macros`, `$schema`, and keys that start with `x-`.
+- Output root: `--output-root` > `FREECAD_TOOLS_OUTPUT_ROOT` > `output_root` in the config > project root. All
+  relative output paths resolve against it. The default 3MF path is `prints/<name>.3mf`.
+- Schema: `tools/config.schema.json` (JSON Schema draft 2020-12), shipped in the package. For editor
+  validation, make this the first line of the config:
+  `# yaml-language-server: $schema=https://raw.githubusercontent.com/ebirn/freecad_tools/main/tools/config.schema.json`.
+  To validate from an agent, run `freecad-export --dry-run`: it checks more than the schema.
+- Reference: README.md "Full Configuration Reference", "Body Selection Modes", "Configuration Schema", "Output
+  Root Override".
+
+### Rules
+
+- Do not edit `.FCStd` files as text or with zip tools. FreeCAD writes them, and a broken file fails later
+  without a clear error. Change a design in FreeCAD, or ask the operator.
+- Do not edit generated files (3MF, PDF, screenshots, BOM CSV) by hand. Run the export again.
+- Do not commit generated files unless the repository already tracks them (`git ls-files prints docs`). CI
+  builds them.
+- Do not run freecadcmd yourself with arguments: it rejects unknown arguments. Use `freecad-export`.
+- Do not report success from a log without errors. Check the exit code and that each output file exists.
+- Run `--dry-run` before every commit that changes the config, a `.FCStd` file or a body name.
+
+### CI
+
+The callers in `examples/workflows/` call the reusable workflows of freecad_tools:
+
+| Caller | Calls | Effect |
+|--------|-------|--------|
+| `ci.yml` | `reusable-build-3mf-artifacts.yml` with `dry_run: true` | Runs `--dry-run --slicer-dry-run` in the container image. Writes and uploads nothing. |
+| `nightly.yml` | `reusable-publish-release.yml` with `is_rolling_release: true` | Exports for real and replaces the assets of the release `nightly`. |
+| `tag.yml` | `reusable-publish-release.yml` with `is_rolling_release: false` | Exports for real and publishes the release of the tag. |
+
+Keep `dry_run: true` in the caller for pull requests: that run needs no FreeCAD on the runner and publishes
+nothing.
+
+A failed `validate-export / build-3mf-artifacts` job means that the dry run failed in CI. Open the "Run export"
+step log, then run `freecad-export --dry-run` locally. If the log shows `Config file not found in caller
+repository: <path>`, correct `config_path`.
+
+The publish workflow builds the release assets from:
+
+- Two bundles, `<bundle_name>.tar.gz` and `.zip` (with the tag in the name for a versioned release). They
+  contain the repository files in `bundle_paths` and the export outputs in `generated_paths`. A missing bundle
+  path fails with `Missing required bundle path: <path>`.
+- One asset for each file that matches `asset_paths` (globs relative to the repository root). A pattern without
+  a match fails with `asset_paths pattern matches no file: <pattern>`.
+
+The export outputs come from the export job (artifact `freecad-tools-artifacts`, under `output_root`, default
+`generated`), not from files in the repository.
+
+### Environment variables
+
+| Variable | Effect |
+|----------|--------|
+| `FREECAD_CMD` | Path to freecadcmd. Used only if it names an executable file. |
+| `FREECAD_GUI_BINARY` | Path to the FreeCAD GUI executable (TechDraw, screenshots). Used only if it names an executable file. |
+| `FREECAD_TOOLS_OUTPUT_ROOT` | Output root, below `--output-root` and above `output_root` in the config. |
+| `FREECAD_TOOLS_PROJECT_ROOT` | Project root. Default: the current directory. |
+| `FREECAD_TOOLS_LOG_LEVEL` | Log level, for example `DEBUG` or `WARNING`. Default `INFO`. `-v` overrides it. |
+| `FREECAD_TOOLS_TECHDRAW_TIMEOUT` | Timeout of the TechDraw GUI step in seconds. Default 300, minimum 60. |
+| `FREECAD_TOOLS_SCREENSHOT_WATCHDOG_SECONDS` | Timeout of the screenshot GUI step in seconds. Default 180. |
+| `FREECAD_TOOLS_SCREENSHOT_RECOMPUTE` | `true` recomputes the document before screenshots. Default `false`, because a recompute can hang in the GUI. |
+| `FREECAD_TOOLS_LIB3MF_PYTHON` | Python with lib3mf for the 3MF step. `freecad-export` sets it to its own Python. |
+
+`freecad-export` sets the other `FREECAD_TOOLS_*` variables for its subprocesses. Do not set them.
