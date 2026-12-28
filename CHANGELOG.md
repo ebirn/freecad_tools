@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- Optional `documents: [{source, bodies}]` on an export item: bodies from other FCStd files go into the same 3MF
+  file, after the bodies of `source`. The export and `--dry-run` fail with the item, document and body if a
+  document is missing or corrupt, a body is missing, or two exported bodies have the same Label.
+  TechDraw, screenshots and BOM use `source` only (#15).
 - README section "Consumer Integration Guide": ordered setup steps for a FreeCAD project repository, from a
   local export to nightly and versioned releases, with pinning and upgrade steps (#45).
 - AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
