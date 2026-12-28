@@ -176,4 +176,103 @@ class TestExportCliBatch:
             export_cli.main()
 
         mock_exit.assert_called_once_with(0)
-        mock_batch.assert_called_once_with(batch_file, jobs=3, continue_on_error=True)
+        mock_batch.assert_called_once_with(batch_file, jobs=3, continue_on_error=True, extra_args=[])
+
+
+class TestReviewFixes:
+    """Regression tests for the PR #68 review findings."""
+
+    def test_missing_project_folder_is_a_failed_job_not_a_crash(self, tmp_path, caplog):
+        caplog.set_level("INFO")
+        batch = _write_batch(tmp_path, "jobs:\n  - config: nosuchdir/config.yml\n  - config: other/config.yml\n")
+
+        exit_code = batch_runner.run_batch(batch)  # no mock: the folder check happens before FreeCAD
+
+        assert exit_code == 1
+        summary = caplog.text[caplog.text.index("Batch summary") :]
+        assert "0 succeeded, 1 failed, 1 skipped" in summary
+        assert "nosuchdir" in caplog.text
+
+    def test_extra_args_are_passed_to_every_job(self, tmp_path):
+        calls = []
+        batch = _write_batch(tmp_path, "jobs:\n  - config: one.yml\n    output_root: out\n  - config: two.yml\n")
+        with patch("batch_runner.subprocess.run", side_effect=_fake_run(record=calls)):
+            batch_runner.run_batch(batch, extra_args=["--dry-run", "-v"])
+
+        assert calls[0][0][2:] == [str(tmp_path / "one.yml"), "--output-root", str(tmp_path / "out"), "--dry-run", "-v"]
+        assert calls[1][0][2:] == [str(tmp_path / "two.yml"), "--dry-run", "-v"]
+
+    def test_keyboard_interrupt_stops_queue_and_prints_summary(self, tmp_path, caplog):
+        caplog.set_level("INFO")
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if Path(cmd[2]).name == "two.yml":
+                raise KeyboardInterrupt
+
+            class Result:
+                returncode = 0
+
+            return Result()
+
+        batch = _write_batch(tmp_path, "jobs:\n  - config: one.yml\n  - config: two.yml\n  - config: three.yml\n")
+        with patch("batch_runner.subprocess.run", side_effect=run):
+            exit_code = batch_runner.run_batch(batch, continue_on_error=True)
+
+        assert exit_code == 130
+        assert [Path(c[2]).name for c in calls] == ["one.yml", "two.yml"]
+        summary = caplog.text[caplog.text.index("Batch summary") :]
+        assert "1 succeeded, 1 failed, 1 skipped" in summary
+
+    def test_tilde_is_expanded(self, tmp_path):
+        batch = _write_batch(tmp_path, "jobs:\n  - config: ~/x.yml\n    output_root: ~/out\n")
+
+        jobs = batch_runner.load_batch(batch)
+
+        assert jobs[0]["config"] == Path.home() / "x.yml"
+        assert jobs[0]["output_root"] == Path.home() / "out"
+
+    def test_batch_module_comes_from_same_folder_as_export(self):
+        assert Path(export_cli.batch_runner.__file__).parent == Path(export_cli.__file__).parent
+
+
+class TestExportCliBatchFlags:
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["--batch", "b.yml", "config.yml"],
+            ["--batch", "b.yml", "--config", "c.yml"],
+            ["--batch", "b.yml", "--name", "x"],
+            ["--batch", "b.yml", "--list-exports"],
+            ["--batch", "b.yml", "--output-root", "out"],
+            ["--batch", "b.yml", "--gui-only"],
+            ["--batch", "b.yml", "--screenshots-only"],
+            ["--batch", "b.yml", "--jobs", "0"],
+            ["--jobs", "2"],
+            ["--continue-on-error"],
+        ],
+    )
+    def test_invalid_combinations_are_errors(self, argv):
+        with (
+            patch.object(sys, "argv", ["export.py", *argv]),
+            patch("sys.exit", side_effect=SystemExit) as mock_exit,
+            pytest.raises(SystemExit),
+        ):
+            export_cli.parse_args()
+
+        mock_exit.assert_called_once_with(2)
+
+    def test_dry_run_flags_are_passed_through(self, tmp_path):
+        argv = ["export.py", "--batch", "b.yml", "--dry-run", "--slicer-dry-run", "-v"]
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(export_cli.batch_runner, "run_batch", return_value=0) as mock_batch,
+            patch("export.sys.exit", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            export_cli.main()
+
+        mock_batch.assert_called_once_with(
+            Path("b.yml"), jobs=1, continue_on_error=False, extra_args=["--dry-run", "--slicer-dry-run", "-v"]
+        )

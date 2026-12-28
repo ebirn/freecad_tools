@@ -20,10 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-try:
-    from tools import batch_runner
-except ImportError:  # run as a script: tools/ is on sys.path
-    import batch_runner
+# Import the sibling module from this file's own folder, never another installed `tools` package.
+if __package__:
+    from . import batch_runner
+else:  # run as a script: tools/ is sys.path[0]
+    import batch_runner  # pylint: disable=import-error
 
 
 def get_config_candidates():
@@ -123,7 +124,7 @@ def parse_args():
         "--jobs",
         "-j",
         type=int,
-        default=1,
+        default=None,
         help="Batch mode: number of jobs to run in parallel (default: 1)",
     )
     parser.add_argument(
@@ -131,7 +132,24 @@ def parse_args():
         action="store_true",
         help="Batch mode: keep running remaining jobs after a job fails",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.batch:
+        ignored = {
+            "a config file": args.config_file or args.config,
+            "--name": args.name,
+            "--list-exports": args.list_exports,
+            "--output-root": args.output_root,
+            "--gui-only": args.gui_only,
+            "--screenshots-only": args.screenshots_only,
+        }
+        used = [flag for flag, value in ignored.items() if value]
+        if used:
+            parser.error(f"--batch cannot be combined with {', '.join(used)} (set config/output_root per job)")
+        if args.jobs is not None and args.jobs < 1:
+            parser.error("--jobs must be at least 1")
+    elif args.jobs is not None or args.continue_on_error:
+        parser.error("--jobs and --continue-on-error need --batch")
+    return args
 
 
 def main():
@@ -152,7 +170,21 @@ def main():
     logger = logging.getLogger(__name__)
 
     if args.batch:
-        sys.exit(batch_runner.run_batch(Path(args.batch), jobs=args.jobs, continue_on_error=args.continue_on_error))
+        # Per-job flags that make sense for every job in the batch.
+        extra_args = [
+            flag
+            for flag, on in (
+                ("--dry-run", args.dry_run),
+                ("--slicer-dry-run", args.slicer_dry_run),
+                ("-v", args.verbose),
+            )
+            if on
+        ]
+        sys.exit(
+            batch_runner.run_batch(
+                Path(args.batch), jobs=args.jobs or 1, continue_on_error=args.continue_on_error, extra_args=extra_args
+            )
+        )
 
     # Determine the script directory
     SCRIPT_DIR = Path(__file__).parent.absolute()  # noqa: N806

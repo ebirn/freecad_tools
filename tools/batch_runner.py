@@ -45,8 +45,8 @@ def load_batch(batch_file):
         output_root = raw.get("output_root")
         jobs.append(
             {
-                "config": base / raw["config"],
-                "output_root": base / output_root if output_root else None,
+                "config": base / Path(raw["config"]).expanduser(),
+                "output_root": base / Path(output_root).expanduser() if output_root else None,
             }
         )
     return jobs
@@ -57,26 +57,35 @@ def _project_root(config):
     return config.parent.parent if config.parent.name == ".freecad_tools" else config.parent
 
 
-def run_job(job):
+def run_job(job, extra_args=()):
     """Run one export job via export.py; return {status, returncode, duration}."""
     cmd = [sys.executable, str(EXPORT_SCRIPT), str(job["config"])]
     if job["output_root"]:
         cmd.extend(["--output-root", str(job["output_root"])])
+    cmd.extend(extra_args)
     env = os.environ.copy()
     # Each job derives its project root from its own config location (via cwd).
     env.pop("FREECAD_TOOLS_PROJECT_ROOT", None)
 
     start = time.monotonic()
-    result = subprocess.run(cmd, cwd=_project_root(job["config"]), env=env, check=False)
+    try:
+        returncode = subprocess.run(cmd, cwd=_project_root(job["config"]), env=env, check=False).returncode
+    except OSError as e:  # e.g. the project folder does not exist
+        logger.error(f"Cannot start job for {job['config']}: {e}")
+        returncode = None
     return {
-        "status": "success" if result.returncode == 0 else "failed",
-        "returncode": result.returncode,
+        "status": "success" if returncode == 0 else "failed",
+        "returncode": returncode,
         "duration": time.monotonic() - start,
     }
 
 
-def run_batch(batch_file, jobs=1, continue_on_error=False):
-    """Run all jobs in batch_file with at most `jobs` in parallel. Returns a process exit code."""
+def run_batch(batch_file, jobs=1, continue_on_error=False, extra_args=()):
+    """Run all jobs in batch_file with at most `jobs` in parallel.
+
+    extra_args are appended to every job's export.py command. Returns a process exit code
+    (130 after Ctrl-C).
+    """
     try:
         queue = load_batch(batch_file)
     except (OSError, ValueError, yaml.YAMLError) as e:
@@ -97,17 +106,35 @@ def run_batch(batch_file, jobs=1, continue_on_error=False):
             return
         job["status"] = "running"
         logger.info(f"[{job['number']}/{total}] running  {job['config']}")
-        job.update(run_job(job))
+        try:
+            job.update(run_job(job, extra_args))
+        except KeyboardInterrupt:
+            stop.set()
+            raise
         log = logger.info if job["status"] == "success" else logger.error
         log(f"[{job['number']}/{total}] {job['status']}  {job['config']} ({job['duration']:.1f}s)")
         if job["status"] == "failed" and not continue_on_error:
             stop.set()
 
-    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        list(pool.map(work, queue))
+    interrupted = False
+    pool = ThreadPoolExecutor(max_workers=max(1, jobs))
+    futures = [pool.submit(work, job) for job in queue]
+    try:
+        for future in futures:
+            future.result()
+    except KeyboardInterrupt:
+        interrupted = True
+        stop.set()
+        logger.error("Interrupted: no new jobs start; waiting for running jobs to end")
+    pool.shutdown(wait=True, cancel_futures=True)
+    for job in queue:
+        if job["status"] in ("pending", "running"):
+            job["status"] = "skipped" if job["status"] == "pending" else "failed"
 
     counts = {s: sum(1 for j in queue if j["status"] == s) for s in ("success", "failed", "skipped")}
     logger.info(f"Batch summary: {counts['success']} succeeded, {counts['failed']} failed, {counts['skipped']} skipped")
     for job in queue:
         logger.info(f"  {job['status']:<8} {job['duration']:7.1f}s  {job['config']}")
+    if interrupted:
+        return 130
     return 1 if counts["failed"] else 0

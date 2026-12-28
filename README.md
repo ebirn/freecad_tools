@@ -390,11 +390,19 @@ python3 tools/export.py --batch batch.yml --continue-on-error  # run all jobs
 python3 tools/export.py --batch batch.yml -j 2                 # up to 2 jobs in parallel
 ```
 
-- Each job uses its project root: the parent of `.freecad_tools/`, else the config's directory.
+- Each job runs with its project root as working directory: the parent of `.freecad_tools/`, else the
+  config's folder. Relative paths in the config (`source:`, `output:` and so on) resolve there, not against
+  the batch file's folder. `~` is expanded in `config` and `output_root`.
+- `--dry-run`, `--slicer-dry-run` and `-v` apply to every job. `--name`, `--list-exports`, `--output-root`,
+  `--gui-only`, `--screenshots-only` and a config argument are errors with `--batch` (set `config` and
+  `output_root` per job). `--jobs` and `--continue-on-error` are errors without `--batch`.
 - Each job logs its status (`pending`, `running`, `success`, `failed`, or `skipped` after an earlier
   failure) and its duration. A summary of all jobs follows at the end.
-- The exit code is `1` if any job failed, else `0`.
-- With `--jobs` greater than 1, the output of the jobs is interleaved.
+- The exit code is `1` if any job failed, else `0`. After Ctrl-C no new job starts, running jobs end,
+  the summary is printed and the exit code is `130`.
+- With `--jobs` greater than 1, the output of the jobs is interleaved. Jobs with the same project root
+  share its `fc_export.log`, and they must not write the same output files when they run in parallel.
+- There is no per-job timeout.
 
 ---
 
