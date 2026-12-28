@@ -98,6 +98,8 @@ python3 tools/export.py path/to/config.yml --gui-session run
 # Redirect all generated outputs (prints/docs/images/bom/gcode)
 python3 tools/export.py path/to/config.yml --output-root generated
 
+# Run several configs as one queue (see "Batch Runs")
+python3 tools/export.py --batch batch.yml --jobs 2 --continue-on-error
 # Check the environment (FreeCAD, lib3mf, slicers, config) without exporting
 python3 tools/export.py --doctor
 python3 tools/export.py --doctor --json --config path/to/config.yml
@@ -120,6 +122,9 @@ python3 tools/export.py --help
 | `--screenshots-only` | | Run screenshot tasks only, skip 3MF and TechDraw |
 | `--gui-session MODE` | | GUI batching mode: `item` (default) or `run` (shared GUI session for all queued GUI jobs) |
 | `--output-root PATH` | | Override base output directory for generated files |
+| `--batch FILE` | | Run every job in a batch YAML file (see "Batch Runs") |
+| `--jobs N` | `-j N` | Batch mode: run up to N jobs in parallel (default: 1) |
+| `--continue-on-error` | | Batch mode: keep running remaining jobs after a job fails |
 | `--doctor` | | Check the environment and exit (no export); see [Diagnosing setup issues](#diagnosing-setup-issues) |
 | `--json` | | With `--doctor`: print the report as JSON |
 | `--help` | `-h` | Show usage information |
@@ -489,6 +494,39 @@ defaults, relative to the output root:
 | TechDraw PDF (`techdraw.output_dir`) | `docs/<name>.pdf` |
 | BOM CSV (`bom.output`) | `docs/<name>_bom.csv` |
 | Screenshots (`screenshots.output_dir`) | `prints/images/` |
+
+### Batch Runs
+
+Run several export configs (also from different projects) as one queue. Each job runs
+`export.py` in its own subprocess, exactly like a separate manual run:
+
+```yaml
+# batch.yml - relative paths resolve against this file's directory
+jobs:
+  - config: project_a/.freecad_tools/config.yml
+    output_root: generated/a        # optional, same as --output-root
+  - config: project_b/export_config.yml
+```
+
+```bash
+python3 tools/export.py --batch batch.yml                      # sequential, stop at first failure
+python3 tools/export.py --batch batch.yml --continue-on-error  # run all jobs
+python3 tools/export.py --batch batch.yml -j 2                 # up to 2 jobs in parallel
+```
+
+- Each job runs with its project root as working directory: the parent of `.freecad_tools/`, else the
+  config's folder. Relative paths in the config (`source:`, `output:` and so on) resolve there, not against
+  the batch file's folder. `~` is expanded in `config` and `output_root`.
+- `--dry-run`, `--slicer-dry-run` and `-v` apply to every job. `--name`, `--list-exports`, `--output-root`,
+  `--gui-only`, `--screenshots-only` and a config argument are errors with `--batch` (set `config` and
+  `output_root` per job). `--jobs` and `--continue-on-error` are errors without `--batch`.
+- Each job logs its status (`pending`, `running`, `success`, `failed`, or `skipped` after an earlier
+  failure) and its duration. A summary of all jobs follows at the end.
+- The exit code is `1` if any job failed, else `0`. After Ctrl-C no new job starts, running jobs end,
+  the summary is printed and the exit code is `130`.
+- With `--jobs` greater than 1, the output of the jobs is interleaved. Jobs with the same project root
+  share its `fc_export.log`, and they must not write the same output files when they run in parallel.
+- There is no per-job timeout.
 
 ---
 

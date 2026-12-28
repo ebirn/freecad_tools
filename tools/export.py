@@ -20,6 +20,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Import the sibling module from this file's own folder, never another installed `tools` package.
+if __package__:
+    from . import batch_runner
+else:  # run as a script: tools/ is sys.path[0]
+    import batch_runner  # pylint: disable=import-error
 try:
     import doctor
 except ImportError:
@@ -135,6 +140,24 @@ def parse_args():
         help="Override output base directory for generated files",
     )
     parser.add_argument(
+        "--batch",
+        type=str,
+        default=None,
+        help="Run every job listed in this batch YAML file (see README)",
+    )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=None,
+        help="Batch mode: number of jobs to run in parallel (default: 1)",
+    )
+    parser.add_argument(
+        "--continue-on-error",
+        action="store_true",
+        help="Batch mode: keep running remaining jobs after a job fails",
+    )
+    parser.add_argument(
         "--doctor",
         action="store_true",
         help="Check the environment (Python, FreeCAD, lib3mf, slicers, config) and exit",
@@ -147,6 +170,23 @@ def parse_args():
     args = parser.parse_args()
     if args.json and not args.doctor:
         parser.error("--json requires --doctor")
+    if args.batch:
+        ignored = {
+            "a config file": args.config_file or args.config,
+            "--name": args.name,
+            "--list-exports": args.list_exports,
+            "--output-root": args.output_root,
+            "--gui-only": args.gui_only,
+            "--screenshots-only": args.screenshots_only,
+            "--doctor": args.doctor,
+        }
+        used = [flag for flag, value in ignored.items() if value]
+        if used:
+            parser.error(f"--batch cannot be combined with {', '.join(used)} (set config/output_root per job)")
+        if args.jobs is not None and args.jobs < 1:
+            parser.error("--jobs must be at least 1")
+    elif args.jobs is not None or args.continue_on_error:
+        parser.error("--jobs and --continue-on-error need --batch")
     return args
 
 
@@ -166,6 +206,23 @@ def main():
 
     logging.basicConfig(level=log_level, format="%(levelname)s: %(message)s")
     logger = logging.getLogger(__name__)
+
+    if args.batch:
+        # Per-job flags that make sense for every job in the batch.
+        extra_args = [
+            flag
+            for flag, on in (
+                ("--dry-run", args.dry_run),
+                ("--slicer-dry-run", args.slicer_dry_run),
+                ("-v", args.verbose),
+            )
+            if on
+        ]
+        sys.exit(
+            batch_runner.run_batch(
+                Path(args.batch), jobs=args.jobs or 1, continue_on_error=args.continue_on_error, extra_args=extra_args
+            )
+        )
 
     # Determine the script directory
     SCRIPT_DIR = Path(__file__).parent.absolute()  # noqa: N806

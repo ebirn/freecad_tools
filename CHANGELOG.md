@@ -29,6 +29,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `freecad-export --doctor` checks Python, `freecadcmd`, the FreeCAD GUI binary, `lib3mf`, slicers and the config
   file without exporting, prints a hint for each problem and exits non-zero if a required check fails.
   `--doctor --json` prints the report as JSON.
+- `export.py --batch FILE` runs several export configs as one queue, one subprocess per job, with per-job
+  status and duration, a final summary, `--continue-on-error`, and `--jobs N` for bounded parallelism (#14).
 
 ### Changed
 
