@@ -35,6 +35,17 @@ def _resolve_bodies(doc, body_specs):
     return resolved
 
 
+def _show_only(doc, targets):
+    """Show the targets and hide all other objects. A PartDesign body draws nothing while its Tip is hidden."""
+    shown = targets + [obj.Tip for obj in targets if getattr(obj, "Tip", None)]
+    for obj in doc.Objects:
+        try:
+            if getattr(obj, "ViewObject", None) is not None:
+                obj.ViewObject.Visibility = obj in shown
+        except Exception:
+            pass
+
+
 def _ensure_view(_freecad_gui, gui_doc):
     if hasattr(gui_doc, "activeView"):
         view = gui_doc.activeView()
@@ -46,7 +57,9 @@ def _ensure_view(_freecad_gui, gui_doc):
             return view
         if hasattr(view, "View") and view.View and hasattr(view.View, "saveImage"):
             return view.View
-    return None
+    # In a document with a TechDraw page, the page view is active. It has no saveImage, so take the 3D view.
+    views = gui_doc.mdiViewsOfType("Gui::View3DInventor")
+    return views[0] if views else None
 
 
 def main():
@@ -150,7 +163,6 @@ def main():
                     "skipped": False,
                 }
             else:
-                all_objects = doc.Objects
                 targets = _resolve_bodies(doc, body_specs)
                 if not targets:
                     result["screenshots"] = {
@@ -161,21 +173,15 @@ def main():
                     }
                 else:
                     result["screenshots"]["skipped"] = False
-                    for obj in all_objects:
-                        try:
-                            if hasattr(obj, "ViewObject") and obj.ViewObject is not None:
-                                obj.ViewObject.Visibility = composite and (obj in targets)
-                        except Exception:
-                            pass
-
                     image_rows = []
                     if composite:
+                        _show_only(doc, targets)
                         base_name = "_and_".join(_safe_name(getattr(obj, "Label", "") or obj.Name) for obj in targets)
                         for view_name in views:
                             method = getattr(view, VIEW_ORIENTATIONS.get(view_name, ""), None)
                             if method:
                                 method()
-                            FreeCADGui.SendMsgToActiveView("ViewFit")
+                            view.fitAll()
                             filename = f"{base_name}_{view_name}.{fmt}"
                             filepath = os.path.join(output_dir, filename)
                             alpha_arg = "true" if fmt.lower() == "png" else "false"
@@ -183,18 +189,13 @@ def main():
                             image_rows.append({"body": base_name, "view": view_name, "path": filepath})
                     else:
                         for body in targets:
-                            for obj in all_objects:
-                                try:
-                                    if hasattr(obj, "ViewObject") and obj.ViewObject is not None:
-                                        obj.ViewObject.Visibility = obj == body
-                                except Exception:
-                                    pass
+                            _show_only(doc, [body])
                             body_name = _safe_name(getattr(body, "Label", "") or body.Name)
                             for view_name in views:
                                 method = getattr(view, VIEW_ORIENTATIONS.get(view_name, ""), None)
                                 if method:
                                     method()
-                                FreeCADGui.SendMsgToActiveView("ViewFit")
+                                view.fitAll()
                                 filename = f"{body_name}_{view_name}.{fmt}"
                                 filepath = os.path.join(output_dir, filename)
                                 alpha_arg = "true" if fmt.lower() == "png" else "false"

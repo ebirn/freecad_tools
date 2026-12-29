@@ -227,6 +227,23 @@ def record_missing_output(export_name, kind, path, reason):
     remove_stale_output(path)
 
 
+def file_times(paths):
+    """Return {path: modification time, or None if the file does not exist}."""
+    return {path: os.stat(path).st_mtime_ns if os.path.exists(path) else None for path in paths}
+
+
+def record_missing_screenshots(export_name, times_before, result):
+    """Record each configured image that the GUI step did not write; times_before is file_times() before that step."""
+    if result.get("skipped") and result.get("success"):
+        return
+    times = file_times(times_before)
+    missing = [path for path in times if times[path] is None or times[path] == times_before[path]]
+    if missing or not (times or result.get("success")):
+        reason = result.get("error") or "the FreeCAD GUI process did not write the file"
+        for path in missing or [None]:
+            record_missing_output(export_name, "screenshot", path, reason)
+
+
 def _format_bytes(num_bytes: int) -> str:
     """Format bytes as human-readable string."""
     for unit in ["B", "KB", "MB", "GB"]:
@@ -841,6 +858,9 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
 
     task_plan = plan_gui_tasks(item, screenshots_only=screenshots_only)
     logger.debug(f"GUI task plan: {task_plan}")
+    run_screenshots = task_plan["run_screenshots"]
+    if run_screenshots:
+        image_times = file_times(screenshot_paths(doc, item, project_root, resolved_bodies))
 
     if task_plan["run_screenshots"] and task_plan["run_techdraw"]:
         batched_results = run_gui_tasks_batched(doc, item, export_name, source_path, project_root, resolved_bodies)
@@ -882,9 +902,9 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
                 warn_on_near_uniform_images(images)
             elif screenshot_result.get("skipped"):
                 logger.debug("Screenshots skipped (not enabled)")
-        else:
-            error = screenshot_result.get("error", "Unknown error")
-            log_warning_msg(f"Screenshot generation failed (non-fatal): {error}")
+
+    if run_screenshots:
+        record_missing_screenshots(export_name, image_times, results["screenshot"].get("result") or {})
 
     techdraw_config = item.get("techdraw")
     if task_plan["run_techdraw"]:
@@ -3630,16 +3650,18 @@ def main():
 
             gui_start = time.time()
             if gui_session_mode == "run" and has_gui_tasks(item) and not item.get("bom"):
-                queued_gui_jobs.append(
-                    build_shared_gui_job(
-                        item,
-                        export_name,
-                        source,
-                        PROJECT_ROOT or os.getcwd(),
-                        source_bodies,
-                        screenshots_only=screenshots_only_mode,
-                    )
+                job = build_shared_gui_job(
+                    item,
+                    export_name,
+                    source,
+                    PROJECT_ROOT or os.getcwd(),
+                    source_bodies,
+                    screenshots_only=screenshots_only_mode,
                 )
+                if job["screenshots"]["enabled"]:
+                    images = screenshot_paths(doc, item, PROJECT_ROOT or os.getcwd(), source_bodies)
+                    job["screenshots"]["image_times"] = file_times(images)
+                queued_gui_jobs.append(job)
             else:
                 run_gui_tasks_for_item(
                     doc,
@@ -3672,12 +3694,16 @@ def main():
             name = job["name"]
             res = (shared_results or {}).get(name, {})
 
-            screenshot_res = res.get("screenshots", {})
-            if screenshot_res.get("success"):
-                warn_on_near_uniform_images(screenshot_res.get("images", []))
-            elif job.get("screenshots", {}).get("enabled"):
-                err = screenshot_res.get("error") or "unknown screenshot error"
-                log_warning_msg(f"Screenshot generation failed for {name}: {err}")
+            if shared_results is None:
+                no_result = "FreeCAD GUI binary not found; set FREECAD_GUI_BINARY"
+            else:
+                no_result = "no result from the shared GUI session for this item (the session ended early)"
+
+            if job["screenshots"]["enabled"]:
+                screenshot_res = res.get("screenshots") or {"error": no_result}
+                if screenshot_res.get("success"):
+                    warn_on_near_uniform_images(screenshot_res.get("images", []))
+                record_missing_screenshots(name, job["screenshots"]["image_times"], screenshot_res)
 
             td = res.get("techdraw", {})
             page_pdfs = [p.get("pdf_path") for p in td.get("pages", []) if p.get("pdf_path")]
@@ -3693,10 +3719,8 @@ def main():
                 if ok:
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
             if job["techdraw"].get("enabled") and not (ok and td.get("success")):
-                if shared_results is None:
-                    reason = "FreeCAD GUI binary not found; set FREECAD_GUI_BINARY"
-                elif not res:
-                    reason = "no result from the shared GUI session for this item (the session ended early)"
+                if not res:
+                    reason = no_result
                 elif not page_pdfs or not td.get("success"):
                     reason = f"TechDraw page export failed: {td.get('error') or td.get('pages')}"
                 else:
