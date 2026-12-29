@@ -89,8 +89,7 @@ jobs:
           # Keep caller-supplied extra tags (workflow input or env default).
           # Input may contain literal '\n' (from YAML multiline default flattened
           # by Actions) or real newlines — normalise both.
-          printf '%s' "$extra_keep_tags" \
-            | tr '\\n' '\n' \
+          printf '%b\n' "$extra_keep_tags" \
             | sed 's/[[:space:]]*$//' \
             | grep -v '^$' \
             >> "$keep_tags_file" || true

@@ -1382,7 +1382,7 @@ techdraw:                           # Optional: export technical drawings
 ```yaml
 screenshot_source: export           # Required with a screenshots: mapping (export or config, see above)
 screenshots:                        # Optional: generate PNG/JPG screenshots
-  enabled: true                     # Boolean, or use short form: screenshots: true
+  enabled: true                     # Default true. false turns it off. Short form: screenshots: true
   output_dir: docs/images           # Where to save images
   views: [isometric, front, top]    # isometric/front/top/right/back/bottom/left
   resolution: [1920, 1080]          # [width, height]
@@ -1823,8 +1823,9 @@ parts that refer to the objects of the template, for example `Metadata/Slic3r_PE
 It does not copy the 3MF metadata entries of the template, for example the title. The output 3MF contains the
 `metadata` of the config and the git metadata.
 
-The export looks for the template at the given path, then in `.freecad_tools/`. If the file does not exist, the
-item fails in the export and in `--dry-run`. An item without `template` gets a 3MF without slicer settings.
+The export looks for the template at the given path, then in `.freecad_tools/`. If the file does not exist
+or cannot be read, the item fails in the export and in `--dry-run`. An item without `template` gets a 3MF without
+slicer settings.
 
 **Creating a Template**:
 1. Set up your printer settings in PrusaSlicer.

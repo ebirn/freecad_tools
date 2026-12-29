@@ -86,7 +86,8 @@ def get_screenshot_config(export_item):
     if isinstance(raw, bool):
         return {**DEFAULT_SCREENSHOT_CONFIG, "enabled": raw}
     elif isinstance(raw, dict):
-        return {**DEFAULT_SCREENSHOT_CONFIG, **raw}
+        # Same rule as screenshots_enabled() in fc_export.py: a section is active unless it has enabled: false
+        return {**DEFAULT_SCREENSHOT_CONFIG, **raw, "enabled": bool(raw) and raw.get("enabled") is not False}
     else:
         return {**DEFAULT_SCREENSHOT_CONFIG, "enabled": False}
 

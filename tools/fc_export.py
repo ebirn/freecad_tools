@@ -1289,10 +1289,12 @@ except ImportError as e:
         # Instead, all necessary information is passed via environment variables.
         result = subprocess.run([freecad_interpreter, __file__], env=env, capture_output=True, text=True)
         logger.info(f"Subprocess returned exit code: {result.returncode}")
+        # A failed run must show its messages at each log level
+        log_output = logger.error if result.returncode else logger.info
         if result.stdout:
-            logger.info(f"Subprocess STDOUT:\n{result.stdout}")
+            log_output(f"Subprocess STDOUT:\n{result.stdout}")
         if result.stderr:
-            logger.info(f"Subprocess STDERR:\n{result.stderr}")
+            log_output(f"Subprocess STDERR:\n{result.stderr}")
         # Exit with the subprocess result code
         sys.exit(result.returncode)
     else:
@@ -1315,8 +1317,8 @@ def resolve_template_path(template_name):
     Resolve the template 3MF file of an export item.
 
     Lookup order: the path as given, then `.freecad_tools/<file name>` beside it. There is no default template:
-    an item without a template gets a 3MF without slicer settings. A template that does not exist fails the item
-    (missing_template_problem).
+    an item without a template gets a 3MF without slicer settings. A missing or corrupt template fails the item
+    (find_template_problem).
 
     Args:
         template_name: Name or path of the template file, or None
@@ -1350,13 +1352,17 @@ def resolve_template_path(template_name):
     return None
 
 
-def missing_template_problem(item):
-    """Error text if the item names a template that does not exist, else None."""
+def find_template_problem(item):
+    """Error text if the item names a template that does not exist or is not an intact zip archive, else None."""
     template = item.get("template")
-    if template and not resolve_template_path(template):
-        name = item.get("name", "export")
+    if not template:
+        return None
+    name = item.get("name", "export")
+    path = resolve_template_path(template)
+    if not path:
         return f"Export item '{name}': template file does not exist: {template} (also not in .freecad_tools/)"
-    return None
+    error = find_zip_error(path)
+    return f"Export item '{name}': cannot read template file: {path} ({error})" if error else None
 
 
 # Body source mode options
@@ -2302,6 +2308,18 @@ def corrupt_fcstd_message(source, error):
     return f"cannot open '{source}': the file is corrupt or not a readable FCStd file ({error})"
 
 
+def find_zip_error(path):
+    """Reason why path is not an intact zip archive (FCStd, 3MF), else None."""
+    try:
+        if not zipfile.is_zipfile(path):
+            return "not a complete zip archive"
+        with zipfile.ZipFile(path) as archive:
+            bad_member = archive.testzip()
+    except (zipfile.BadZipFile, OSError, EOFError) as e:
+        return str(e)
+    return f"damaged member '{bad_member}'" if bad_member else None
+
+
 def check_fcstd_readable(source):
     """Return an error text if source cannot be read or is not an intact zip archive, else None.
 
@@ -2310,18 +2328,8 @@ def check_fcstd_readable(source):
     """
     if not os.access(source, os.R_OK):
         return f"cannot read '{source}' (permission denied)"
-    try:
-        if not zipfile.is_zipfile(source):
-            return corrupt_fcstd_message(source, "not a complete zip archive")
-        with zipfile.ZipFile(source) as archive:
-            bad_member = archive.testzip()
-    except PermissionError:
-        return f"cannot read '{source}' (permission denied)"
-    except (zipfile.BadZipFile, OSError, EOFError) as e:
-        return corrupt_fcstd_message(source, e)
-    if bad_member:
-        return corrupt_fcstd_message(source, f"damaged member '{bad_member}'")
-    return None
+    error = find_zip_error(source)
+    return corrupt_fcstd_message(source, error) if error else None
 
 
 def export_label(obj, label=None):
@@ -3525,7 +3533,7 @@ def main():
                 logger.info(f"    Source: {source}")
                 logger.info(f"    Output: {output or f'prints/{export_name}.3mf (default)'}")
                 logger.info(f"    Bodies: {bodies if bodies else '(all)'}")
-                template_problem = missing_template_problem(item)
+                template_problem = find_template_problem(item)
                 if template_problem:
                     problems.append(template_problem)
                 if not source or not os.path.exists(source):
@@ -3674,7 +3682,7 @@ def main():
                         sys.exit(1)
                 if bodies:
                     log_action(f"Exporting {len(bodies)} bodies")
-                    template_problem = missing_template_problem(item)
+                    template_problem = find_template_problem(item)
                     if template_problem:
                         log_failure(template_problem)
                         remove_stale_output(output)

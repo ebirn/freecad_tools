@@ -1319,6 +1319,8 @@ class TestSlicerConfigAndCommands:
     def test_main_runs_slicer_stage_after_3mf_export(self, tmp_path):
         source_path = tmp_path / "example.FCStd"
         _write_stub_fcstd(source_path)
+        template_path = tmp_path / "template.3mf"
+        _write_stub_fcstd(template_path)
         output_path = tmp_path / "out.3mf"
         output_path.write_text("3mf", encoding="utf-8")
 
@@ -1331,7 +1333,7 @@ class TestSlicerConfigAndCommands:
             "name": "demo",
             "source": str(source_path),
             "output": str(output_path),
-            "template": "template.3mf",
+            "template": str(template_path),
             "bodies": ["Body"],
             "slicer": {
                 "enabled": True,
@@ -1351,7 +1353,6 @@ class TestSlicerConfigAndCommands:
             patch("fc_export.FreeCAD.open", return_value=doc),
             patch("fc_export.FreeCAD.setActiveDocument"),
             patch("fc_export.FreeCAD.closeDocument"),
-            patch("fc_export.resolve_template_path", return_value="template.3mf"),
             patch("fc_export.export_bodies_to_3mf_with_template", return_value=True),
             patch("fc_export.run_gui_tasks_for_item"),
             patch("fc_export.run_slicer_for_export_item", return_value=True) as mock_run_slicer,
@@ -1430,6 +1431,19 @@ class TestExportWithoutTemplate:
         mock_3mf.assert_not_called()
         assert "Export item 'demo': template file does not exist" in _error_text(mock_error)
         assert not stale.exists()
+
+    def test_corrupt_template_is_a_problem(self, tmp_path):
+        """The 3MF would have no slicer settings, and the run would stay green."""
+        bad = tmp_path / "bad.3mf"
+        bad.write_text("garbage", encoding="utf-8")
+        good = tmp_path / "good.3mf"
+        _write_stub_fcstd(good)
+
+        problem = fc_export.find_template_problem({"name": "demo", "template": str(bad)})
+
+        assert problem == f"Export item 'demo': cannot read template file: {bad} (not a complete zip archive)"
+        assert fc_export.find_template_problem({"name": "demo", "template": str(good)}) is None
+        assert fc_export.find_template_problem({"name": "demo"}) is None
 
     def test_no_default_template(self, tmp_path):
         """A bundled default would put the settings of another printer into the 3MF (#99)."""

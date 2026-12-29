@@ -84,8 +84,18 @@ class TestScreenshotConfigDefaults:
 
         # Then
         assert result["format"] == "jpg"
-        assert result["enabled"] is False  # default
+        assert result["enabled"] is True  # a section that is present is active
         assert result["views"] == ["isometric"]  # default
+
+    def test_enabled_is_the_same_as_in_fc_export(self):
+        """Both GUI session modes must agree: `run` asks fc_export, `item` asks body_screenshot."""
+        import fc_export
+        from body_screenshot import get_screenshot_config
+
+        sections = [True, False, None, {}, {"format": "jpg"}, {"enabled": None}, {"enabled": True}, {"enabled": False}]
+        for section in sections:
+            item = {"screenshots": section}
+            assert get_screenshot_config(item)["enabled"] is fc_export.screenshots_enabled(item), section
 
     def test_get_screenshot_config_with_no_screenshots_key(self):
         """Missing screenshots key should return defaults with enabled=False."""
