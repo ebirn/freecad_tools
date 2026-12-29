@@ -7,9 +7,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- The Git tag `release` and the images `freecad-release` and `tools-release` follow the newest release. Use
-  `@release` in `uses:` to get new versions without an edit. `release` moves away from `v0.5.0`, where it stayed
-  before (#95).
 - `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
   their bounding boxes and export properties, TechDraw pages, spreadsheets and assemblies. It needs no config (#88).
 - The export and `--dry-run` log a warning if a configured body name is the Name of one object and the Label of
@@ -18,9 +15,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - The default of `container_image` changes for callers that pin a version and do not set it. The reusable workflows
-  now select the image from their own reference: `@release` uses `freecad-release`, `@vX.Y.Z` uses
-  `freecad-vX.Y.Z`, a commit uses `freecad-<first 7 characters>`, and a branch uses `freecad-latest`. Before, the
-  default was `freecad-latest` for every reference. If the image does not exist, the job fails (#95).
+  now select the image from their own reference: `@vX.Y.Z` uses `freecad-vX.Y.Z`, a commit uses
+  `freecad-<first 7 characters>`, and a branch uses `freecad-latest`. Before, the default was `freecad-latest` for
+  every reference. If the image does not exist, the job fails (#95).
 - The image cleanup keeps the images `freecad-<first 7 characters>` and `tools-<first 7 characters>` of commits
   that have a Git tag. Before, it could delete them after 7 days (#95).
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
@@ -30,6 +27,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Removed
 
+- The Git tag `release` is deleted. It pointed to `v0.5.0`. Use `@vX.Y.Z` or `@main` (#95).
 - The export no longer merges the 3MF metadata entries of a `template` (for example the title) into the output. It
   still copies the slicer settings, and it still writes the `metadata` of the config and the git metadata. Before,
   the merge failed for PrusaSlicer projects, because lib3mf cannot read them. It worked only for templates that

@@ -1,7 +1,7 @@
 # Nightly release for a FreeCAD project that uses freecad_tools.
 # Copy to .github/workflows/nightly.yml and change the project name and the paths.
 # Pinned to v0.9.0: change the uses: ref and container_image together.
-# @release follows the newest release, @main the development version. See "Pinning" in the freecad_tools README.
+# @main with no container_image follows the development version. See "Pinning" in the freecad_tools README.
 name: Nightly Release
 
 "on":

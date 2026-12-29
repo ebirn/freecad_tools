@@ -168,8 +168,7 @@ Your repository refers to `freecad_tools` in three places:
 | `rev:` in `.pre-commit-config.yaml` | `v0.9.0` |
 
 Change the workflow reference and `container_image` together. Versions after `v0.9.0` select the image
-themselves, so `container_image` is not necessary with them. To follow the newest release instead of a fixed
-version, see [Pinning](#pinning). `rev:` needs a fixed version: pre-commit does not update a moving tag.
+themselves, so `container_image` is not necessary with them. Reference: [Pinning](#pinning).
 
 ### Upgrade freecad_tools
 
@@ -345,8 +344,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. `freecad-release` and `tools-release` are copies of the
-images of the newest release (`.github/workflows/update-release-tag.yml`). The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -478,7 +476,6 @@ If you do not set `container_image`, the workflow selects the image from its own
 
 | Reference | Image |
 | --- | --- |
-| `@release` | `freecad-release` |
 | `@vX.Y.Z` | `freecad-vX.Y.Z` |
 | `@<full commit SHA>` | `freecad-<first 7 characters>` |
 | `@main` or another branch | `freecad-latest` |
@@ -502,9 +499,6 @@ Select the reference by how you want to get new versions:
 
 - `@vX.Y.Z`: the version changes only when you edit the workflow. A tool such as Dependabot can open a pull
   request for each new version.
-- `@release`: the Git tag `release` and the images `freecad-release` and `tools-release` move to each new release.
-  New versions arrive without a pull request, and so do breaking changes. During an update, a run can get the
-  new image with the old workflow for a short time. While `release` points to `v0.9.0`, the image is `freecad-latest`.
 - `@main`: the workflow and the image change with every push to `main`, also with unreleased changes.
 
 An image exists only if CI passed and the image build ran for that tag or commit. The registry
@@ -581,7 +575,7 @@ Use this runbook for versioned releases that you can reproduce.
 
 - **Reference drift**
   - Symptom: the behaviour changed after an update of the upstream workflow.
-  - Fix: use a fixed version instead of `@release` or `@main` (see [Pinning](#pinning)).
+  - Fix: use a fixed version instead of `@main` (see [Pinning](#pinning)).
 
 - **Cannot pull the container image**
   - Symptom: `build-3mf-artifacts` fails in the step "Pull container image" and names the image and the reference.

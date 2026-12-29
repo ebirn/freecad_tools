@@ -849,187 +849,9 @@ class TestSelfRelease:
         assert result.returncode != 0
 
 
-# --- update-release-tag.yml: the moving tag `release` and its images (#95) --
-
-WORKFLOWS = WORKFLOW.parent
-UPDATE_RELEASE = WORKFLOWS / "update-release-tag.yml"
-IMAGE = "ghcr.io/owner/repo"
-OLD = {"prerelease": False, "assets": []}
-
-
-class ReleaseRepo:
-    """freecad_tools after v0.8.0: `release` and its images follow v0.8.0."""
-
-    def __init__(self, root):
-        self.root = root
-        self.state_file = root / "gh-state.json"
-        self.log_file = root / "gh-calls.log"
-        self.state = {"tags": {}, "releases": {}, "images": {}}
-        self.add("v0.8.0")
-        self.state["tags"]["release"] = "commit-v0.8.0"
-        self.state["images"][f"{IMAGE}:freecad-release"] = "sha256:freecad-v0.8.0"
-        self.state["images"][f"{IMAGE}:tools-release"] = "sha256:tools-v0.8.0"
-
-    def add(self, version, images=("freecad", "tools"), **release):
-        self.state["tags"][version] = f"commit-{version}"
-        self.state["releases"][version] = {**OLD, **release}
-        for variant in images:
-            self.state["images"][f"{IMAGE}:{variant}-{version}"] = f"sha256:{variant}-{version}"
-
-    def update(self, **extra):
-        """Run the update step; returns the result and the calls that change something."""
-        job = yaml.safe_load(UPDATE_RELEASE.read_text())["jobs"]["update-release-tag"]
-        step = next(s for s in job["steps"] if "run" in s)
-        self.state_file.write_text(json.dumps(self.state))
-        self.log_file.write_text("")
-        env = _base_env(self.root, {**extra, "IMAGE": IMAGE})
-        result = _run_script(step["run"], self.root, env)
-        self.state = json.loads(self.state_file.read_text())
-        calls = [json.loads(line) for line in self.log_file.read_text().splitlines()]
-        return result, [c for c in calls if "-X" in c or "create" in c]
-
-    def follows(self, version):
-        assert self.state["tags"]["release"] == f"commit-{version}"
-        for variant in ("freecad", "tools"):
-            assert self.state["images"][f"{IMAGE}:{variant}-release"] == f"sha256:{variant}-{version}"
-
-
-@pytest.fixture(name="released")
-def _released(tmp_path):
-    return ReleaseRepo(tmp_path)
-
-
-class TestUpdateReleaseTag:
-    def test_new_release_moves_the_images_first_and_the_tag_last(self, released):
-        released.add("v0.9.0")
-
-        result, changes = released.update()
-
-        assert result.returncode == 0, result.stderr
-        released.follows("v0.9.0")
-        assert [c[0] for c in changes] == ["docker", "docker", "api"]
-
-    def test_second_run_changes_nothing(self, released):
-        released.add("v0.9.0")
-        released.update()
-
-        result, changes = released.update()
-
-        assert result.returncode == 0, result.stderr
-        assert changes == []
-
-    def test_versions_are_compared_as_numbers(self, released):
-        released.add("v0.10.0")
-        released.add("v0.9.0")
-
-        result, _ = released.update()
-
-        assert result.returncode == 0, result.stderr
-        released.follows("v0.10.0")
-
-    @pytest.mark.parametrize(
-        ("version", "release"),
-        [
-            ("v0.9.0", {"draft": True}),
-            ("v0.9.0", {"prerelease": True}),
-            ("v0.9.0", {"images": ()}),
-            ("v0.9.0", {"images": ("tools",)}),
-            ("v0.9.0", {"images": ("freecad",)}),
-            ("v0.7.1", {}),
-            ("v0.9.0-rc1", {}),
-            ("nightly", {}),
-        ],
-    )
-    def test_release_that_does_not_qualify_changes_nothing(self, released, version, release):
-        released.add(version, **release)
-
-        result, changes = released.update()
-
-        assert result.returncode == 0, result.stderr
-        assert changes == []
-        released.follows("v0.8.0")
-
-    def test_release_marked_as_prerelease_goes_back(self, released):
-        released.add("v0.9.0")
-        released.update()
-        released.state["releases"]["v0.9.0"]["prerelease"] = True
-
-        result, _ = released.update()
-
-        assert result.returncode == 0, result.stderr
-        released.follows("v0.8.0")
-
-    def test_no_qualifying_release_changes_nothing(self, released):
-        released.state["releases"] = {}
-
-        result, changes = released.update()
-
-        assert result.returncode == 0, result.stderr
-        assert changes == []
-
-    def test_registry_error_is_not_a_missing_image(self, released):
-        """A rate limit on the newest image must not move `release` back to an older version."""
-        released.add("v0.9.0")
-        released.update()
-
-        result, changes = released.update(FAKE_DOCKER_FAIL="freecad-v0.9.0")
-
-        assert result.returncode != 0
-        assert "429 Too Many Requests" in result.stderr
-        assert changes == []
-        released.follows("v0.9.0")
-
-    def test_failed_image_copy_leaves_the_tag(self, released):
-        released.add("v0.9.0")
-
-        result, _ = released.update(FAKE_DOCKER_FAIL=f"create --tag {IMAGE}:tools-release")
-
-        assert result.returncode != 0
-        assert released.state["tags"]["release"] == "commit-v0.8.0"
-
-    def test_refused_tag_move_fails_with_the_options(self, released):
-        released.add("v0.9.0")
-
-        result, _ = released.update(FAKE_GH_FAIL="api -X PATCH")
-
-        assert result.returncode != 0
-        assert "fake gh: api -X PATCH failed" in result.stderr
-        assert "GitHub refused to move the tag 'release' to v0.9.0 (commit-v0.9.0)" in result.stderr
-        assert "git push --force origin 'commit-v0.9.0:refs/tags/release'" in result.stderr
-
-    def test_missing_tag_is_created(self, released):
-        released.add("v0.9.0")
-        del released.state["tags"]["release"]
-
-        result, _ = released.update()
-
-        assert result.returncode == 0, result.stderr
-        released.follows("v0.9.0")
-
-    def test_triggers_permissions_and_guards(self):
-        workflow = yaml.safe_load(UPDATE_RELEASE.read_text())
-        job = workflow["jobs"]["update-release-tag"]
-
-        # workflow_run names a workflow by its `name:`
-        names = {yaml.safe_load(p.read_text())["name"] for p in WORKFLOWS.glob("*.yml")}
-        assert set(workflow[True]) == {"workflow_run", "release", "workflow_dispatch"}
-        assert set(workflow[True]["workflow_run"]["workflows"]) <= names
-        assert "github.event.repository.default_branch" in job["if"]
-        assert job["permissions"] == {"contents": "write", "packages": "write"}
-        assert workflow["concurrency"]["cancel-in-progress"] is False
-        assert [s for s in job["steps"] if "${{" in s.get("run", "")] == []
-
-    def test_image_build_skips_the_release_ref(self):
-        """A build for the tag `release` would replace the copied image with one of another digest."""
-        build = yaml.safe_load((WORKFLOWS / "build-container-image.yml").read_text())["jobs"]["build-and-push"]
-
-        assert "github.event.workflow_run.head_branch != 'release'" in build["if"]
-        assert "github.ref_name != 'release'" in build["if"]
-
-
 # --- reusable-build-3mf-artifacts.yml: image from the workflow reference (#95)
 
-BUILD_WORKFLOW = WORKFLOWS / "reusable-build-3mf-artifacts.yml"
+BUILD_WORKFLOW = WORKFLOW.parent / "reusable-build-3mf-artifacts.yml"
 TOOLS_IMAGE = "ghcr.io/ebirn/freecad_tools"
 SHA = "f7614ed64822f7366839721d3c6e2e133fcfb85d"
 
@@ -1053,7 +875,6 @@ class TestImageSelection:
     @pytest.mark.parametrize(
         ("ref", "tag"),
         [
-            ("refs/tags/release", "freecad-release"),
             ("refs/tags/v0.10.0", "freecad-v0.10.0"),
             (SHA, "freecad-f7614ed"),
             ("refs/heads/main", "freecad-latest"),
@@ -1067,7 +888,7 @@ class TestImageSelection:
         assert image == f"{TOOLS_IMAGE}:{tag}"
 
     def test_explicit_image_wins(self, tmp_path):
-        result, image = _pull_image(tmp_path, "refs/tags/release", "example.org/own:1", images=["example.org/own:1"])
+        result, image = _pull_image(tmp_path, "refs/tags/v0.10.0", "example.org/own:1", images=["example.org/own:1"])
 
         assert result.returncode == 0, result.stderr
         assert image == "example.org/own:1"

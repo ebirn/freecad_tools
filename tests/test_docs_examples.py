@@ -217,7 +217,6 @@ def test_pre_commit_run_gets_no_extra_args():
 
 def test_readme_image_tags_match_build_workflow():
     # build-container-image.yml tags: <variant>-<sha|ref> and latest / freecad-latest
-    # update-release-tag.yml tags: <variant>-release
     tags = set(re.findall(r"ghcr\.io/ebirn/freecad_tools:([\w.<>-]+)", README))
     tags |= set(re.findall(r"`((?:slim|tools|freecad)-[\w.<>-]+)`", README))
     tags |= set(re.findall(r"`((?:slim|tools|freecad)?-?latest)`", README))
@@ -228,7 +227,7 @@ def test_readme_image_tags_match_build_workflow():
     tags -= not_tags
     assert tags
     concrete = {t for t in tags if "<" not in t and "X.Y.Z" not in t}  # placeholders
-    scheme = r"latest|freecad-latest|(?:tools|freecad)-(?:main|release|v\d+\.\d+\.\d+|[0-9a-f]{7})"
+    scheme = r"latest|freecad-latest|(?:tools|freecad)-(?:main|v\d+\.\d+\.\d+|[0-9a-f]{7})"
     bad = sorted(t for t in concrete if not re.fullmatch(scheme, t))
     assert not bad, f"README names image tags the build does not create: {bad}"
     git_tags = _git_tags()
