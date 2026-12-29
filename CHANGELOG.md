@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-29
+
 ### Added
 
 - Optional `documents: [{source, bodies}]` on an export item: bodies from other FCStd files go into the same 3MF

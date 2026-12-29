@@ -1,6 +1,6 @@
 [project]
 name = "freecad-tools"
-version = "0.7.0"
+version = "0.8.0"
 description = "Export FreeCAD designs to 3MF format for 3D printing"
 readme = "README.md"
 license = "MIT"
