@@ -114,7 +114,7 @@ def main():
         level=logging.INFO,
         format="%(name)s - %(levelname)s - %(message)s",
         handlers=[
-            logging.FileHandler("bom_utils.log"),
+            logging.FileHandler("bom_utils.log", encoding="utf-8"),
             logging.StreamHandler(sys.stderr),
         ],
     )
