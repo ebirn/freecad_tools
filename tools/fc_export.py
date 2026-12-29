@@ -2555,7 +2555,7 @@ def export_bodies_to_3mf_with_template(
 ):
     """
     Export bodies to 3MF format using lib3mf (via subprocess).
-    Optionally uses a template 3MF file for metadata/settings preservation.
+    Optionally copies the slicer settings of a template 3MF file.
 
     Args:
         doc: FreeCAD document

@@ -103,8 +103,8 @@ For all config keys, see [`examples/config.yml`](examples/config.yml) and the
 
 ### Step 3: Export on each push
 
-The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML and `lib3mf`. The virtual environment of the clone has them: activate it with
-`source /path/to/freecad_tools/.venv/bin/activate`.
+The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML, `jsonschema` and `lib3mf`. The virtual
+environment of the clone has them: activate it with `source /path/to/freecad_tools/.venv/bin/activate`.
 
 1. Copy the hook config:
    `cp /path/to/freecad_tools/examples/pre-commit-config.yaml.example .pre-commit-config.yaml`.
@@ -1521,8 +1521,8 @@ sections can contain other keys. YAML reads a bare `on:` or `yes:` as `True`, so
 `rotation` and `position` values must be numbers without quotes. `position` needs three values, and the `axis`
 must not be `[0, 0, 0]`.
 
-The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid `rotation` or
-`position`, but they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
+The [Git hooks](#1-automatic-exports-with-git-hooks) make the same check, if the `python3` on your `PATH` has
+`jsonschema`. Without it, they log `Config schema check skipped` and continue.
 
 For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
 client), add this first line to `.freecad_tools/config.yml`:
@@ -1590,7 +1590,7 @@ The hook has `language: script`: it runs `hooks/freecad-export` with the `python
 pre-commit environment. It needs:
 
 - FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
-- PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
+- PyYAML, `jsonschema` and `lib3mf` for that `python3` (`pip install PyYAML jsonschema lib3mf==2.5.0`).
 - For TechDraw PDFs also `reportlab` and `pypdf` for that `python3`.
 
 ```bash
@@ -1781,9 +1781,9 @@ available variables, and a preview that updates as you type. With the config abo
 engraves `MyAntenna v2.1`, and `Made {date}` engraves text such as `Made 2026-07-06`. An unknown `{variable}`
 stays in the text as it is (`{typo}` stays `{typo}`) and gives no error.
 
-### 5. Template Metadata Merging
+### 5. Template Slicer Settings
 
-If the config sets both `template` and `metadata`, the export merges them:
+Set `template` to keep the slicer settings of a 3MF file:
 
 ```yaml
 export:
@@ -1797,14 +1797,11 @@ export:
       QualityLevel: "Draft"
 ```
 
-**How merging works**:
-1. The export reads the metadata of the template 3MF (for example `PrinterName`, `MaterialProfile`).
-2. It adds your export metadata. For a key in both, the export value wins.
-3. The result contains the template metadata and the export metadata.
-
-The export also copies the slicer settings of the template into the output 3MF:
+The export copies the slicer settings of the template into the output 3MF:
 `Metadata/Slic3r_PE.config` (PrusaSlicer) and `Metadata/project_settings.config` (OrcaSlicer). It does not copy
 parts that refer to the objects of the template, for example `Metadata/Slic3r_PE_model.config` or thumbnails.
+It does not copy the 3MF metadata entries of the template, for example the title. The output 3MF contains the
+`metadata` of the config and the git metadata.
 
 The export looks for the template at the given path, then in `.freecad_tools/`. If the file does not exist, the
 item fails in the export and in `--dry-run`. An item without `template` gets a 3MF without slicer settings.
@@ -2152,7 +2149,7 @@ FreeCAD 3MF Export.......................................................Passed
    - Write down the rotation angles.
    - Use them in the config.
 
-5. **Keep a template 3MF**: see [5. Template Metadata Merging](#5-template-metadata-merging).
+5. **Keep a template 3MF**: see [5. Template Slicer Settings](#5-template-slicer-settings).
 
 ---
 
