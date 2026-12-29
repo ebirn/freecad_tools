@@ -431,9 +431,27 @@ def convert_stl_to_lib3mf_mesh(stl_file_path: str, mesh_object) -> dict:
         raise
 
 
+# Metadata names defined by the 3MF core spec; every other name needs a namespace
+WELL_KNOWN_METADATA = {
+    "Title",
+    "Designer",
+    "Description",
+    "Copyright",
+    "LicenseTerms",
+    "Rating",
+    "CreationDate",
+    "ModificationDate",
+    "Application",
+}
+METADATA_NAMESPACE = "https://github.com/ebirn/freecad_tools/3mf/metadata"
+
+
 def add_metadata_to_model(model, metadata: dict | None = None) -> None:
     """
     Add metadata to a 3MF model.
+
+    Names of the 3MF core spec (for example Title) have no namespace; all other names go in
+    METADATA_NAMESPACE. Raises ValueError that names the key if lib3mf rejects an entry.
 
     Args:
         model: lib3mf model object
@@ -442,14 +460,17 @@ def add_metadata_to_model(model, metadata: dict | None = None) -> None:
     if not metadata:
         return
 
-    try:
-        metadata_group = model.GetMetaDataGroup()
-        for key, value in metadata.items():
-            if value is not None:
-                logger.debug(f"Adding metadata: {key} = {value}")
-                metadata_group.AddMetaData(key, str(value))
-    except Exception as e:
-        logger.warning(f"Failed to add metadata to model: {e}")
+    metadata_group = model.GetMetaDataGroup()
+    for key, value in metadata.items():
+        if value is None:
+            continue
+        namespace = "" if key in WELL_KNOWN_METADATA else METADATA_NAMESPACE
+        logger.debug(f"Adding metadata: {key} = {value}")
+        try:
+            metadata_group.AddMetaData(namespace, str(key), str(value), "xs:string", False)
+        except Exception as e:
+            logger.error(f"Failed to add metadata '{key}' to the 3MF: {e}")
+            raise ValueError(f"3MF metadata key '{key}' rejected by lib3mf: {e}") from e
 
 
 def create_3mf_from_stls(

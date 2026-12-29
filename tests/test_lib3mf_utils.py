@@ -2,6 +2,7 @@
 """Unit tests for lib3mf_utils.py."""
 
 import json
+import locale
 import struct
 import sys
 from pathlib import Path
@@ -864,6 +865,54 @@ class TestTransformFieldsLayout:
         assert result.Fields[1][0] == pytest.approx(-1.0, abs=1e-6)
         assert result.Fields[1][1] == pytest.approx(0.0, abs=1e-6)
         assert result.Fields[2][2] == pytest.approx(1.0, abs=1e-6)
+
+
+def read_3mf_metadata(path):
+    """Read all metadata entries of a 3MF with real lib3mf: {key: value}, key is namespace:name or name."""
+    import lib3mf_utils
+
+    model = lib3mf_utils.get_wrapper().CreateModel()
+    model.QueryReader("3mf").ReadFromFile(str(path))
+    group = model.GetMetaDataGroup()
+    return {group.GetMetaData(i).GetKey(): group.GetMetaData(i).GetValue() for i in range(group.GetMetaDataCount())}
+
+
+class TestMetadataWrittenTo3MF:
+    """Metadata is really written to the 3MF with lib3mf 2.x AddMetaData (#51)."""
+
+    @pytest.fixture(autouse=True)
+    def _restore_locale(self):
+        # The lib3mf writer sets LC_CTYPE to "C"; later tests then decode subprocess output as ASCII
+        saved = locale.setlocale(locale.LC_CTYPE)
+        yield
+        locale.setlocale(locale.LC_CTYPE, saved)
+
+    def test_metadata_round_trip(self, tmp_path):
+        import lib3mf_utils
+
+        stl = tmp_path / "b.stl"
+        create_minimal_binary_stl(stl, [[(0, 0, 0), (1, 0, 0), (0, 1, 0)]])
+        output = tmp_path / "out.3mf"
+        metadata = {"Title": "Plate", "GitCommit": "abc1234", "Material": "PETG", "Skipped": None}
+        ok, _ = lib3mf_utils.create_3mf_from_stls([("b", str(stl))], str(output), metadata=metadata)
+        assert ok is True
+        ns = lib3mf_utils.METADATA_NAMESPACE
+        assert read_3mf_metadata(output) == {"Title": "Plate", f"{ns}:GitCommit": "abc1234", f"{ns}:Material": "PETG"}
+
+    def test_rejected_key_fails_and_names_key(self, tmp_path):
+        import lib3mf_utils
+
+        model = lib3mf_utils.get_wrapper().CreateModel()
+        with pytest.raises(ValueError, match="key ''"):
+            lib3mf_utils.add_metadata_to_model(model, {"": "empty name"})
+
+    def test_create_3mf_fails_on_rejected_key(self, tmp_path):
+        import lib3mf_utils
+
+        stl = tmp_path / "b.stl"
+        create_minimal_binary_stl(stl, [[(0, 0, 0), (1, 0, 0), (0, 1, 0)]])
+        ok, _ = lib3mf_utils.create_3mf_from_stls([("b", str(stl))], str(tmp_path / "o.3mf"), metadata={"": "x"})
+        assert ok is False
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ Tests requiring FreeCAD are skipped when FreeCAD is not available
 using pytest.mark.skipif.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -672,15 +673,16 @@ class TestOutputRootEndToEnd:
     """Run tools/export.py and compare the files it writes (#60)."""
 
     @staticmethod
-    def _run_export(project, config, *args):
+    def _run_export_process(project, config, *args, env_extra=None):
         repo_root = Path(__file__).parent.parent
         venv_python = repo_root / ".venv" / "bin" / "python"
         if not venv_python.exists():
             pytest.skip(f"Project venv with lib3mf not found at {venv_python}")
-        project.mkdir()
+        project.mkdir(exist_ok=True)
         (project / "config.yml").write_text(config, encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
-        result = subprocess.run(
+        env.update(env_extra or {})
+        return subprocess.run(
             [str(venv_python), str(repo_root / "tools" / "export.py"), "config.yml", *args],
             cwd=project,
             env=env,
@@ -688,6 +690,10 @@ class TestOutputRootEndToEnd:
             text=True,
             timeout=600,
         )
+
+    @classmethod
+    def _run_export(cls, project, config, *args):
+        result = cls._run_export_process(project, config, *args)
         assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
         # fc_export.log is the run log in the working directory, not an export output
         return sorted(
@@ -758,6 +764,111 @@ class TestOutputRootEndToEnd:
         )
         assert run_files == ["generated/docs/Drawing.pdf", "generated/prints/Drawing.3mf"]
         assert set(glob.glob(pages_pattern)) == pages_before
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_unwritable_bom_fails_run_but_other_items_export(self, tmp_path, example_fcstd_file, mode):
+        """A BOM CSV that cannot be written fails the run; later items still export (#51)."""
+        src = str(example_fcstd_file)
+        config = (
+            "export:\n"
+            f"  - {{name: BadBom, source: {src}, bodies: [Body], bom: {{source: parts, output: blocker/bom.csv}}}}\n"
+            f"  - {{name: Good, source: {src}, bodies: [Body]}}\n"
+        )
+        project = tmp_path / mode
+        project.mkdir()
+        (project / "blocker").write_text("a file where the BOM directory should be", encoding="utf-8")
+        result = self._run_export_process(project, config, "--gui-session", mode)
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output[-2000:]
+        assert (project / "prints" / "Good.3mf").exists()
+        assert "BadBom: BOM CSV" in output
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_gui_process_without_result_file_fails_run(self, tmp_path, example_fcstd_file, mode):
+        """A GUI process that exits without a result file (as after a crash) fails the run in both modes (#51)."""
+        fake_gui = tmp_path / "fake_freecad_gui"
+        fake_gui.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_gui.chmod(0o755)
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        config = (
+            "export:\n"
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        project = tmp_path / mode
+        result = self._run_export_process(
+            project, config, "--gui-session", mode, env_extra={"FREECAD_GUI_BINARY": str(fake_gui)}
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output[-2000:]
+        assert "Drawing: TechDraw PDF" in output
+        assert "Export Failed" in output and "Export Completed Successfully" not in output
+        assert (project / "prints" / "Drawing.3mf").exists()
+        assert not (project / "docs" / "Drawing.pdf").exists()
+
+    @skip_if_no_freecad
+    def test_export_in_git_repo_writes_git_and_config_metadata(self, tmp_path, example_fcstd_file):
+        """A real export inside a git repository writes the git and config metadata into the 3MF (#51)."""
+        project = tmp_path / "repo"
+        project.mkdir()
+        shutil.copy(example_fcstd_file, project / "example.FCStd")
+        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], cwd=project, check=True)
+        subprocess.run([*git, "add", "example.FCStd"], cwd=project, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], cwd=project, check=True)
+        config = (
+            "export:\n"
+            "  - {name: Plate, source: example.FCStd, bodies: [Body],\n"
+            "     metadata: {Title: Demo plate, Material: PETG}}\n"
+        )
+        result = self._run_export_process(project, config)
+        assert result.returncode == 0, (result.stdout + result.stderr)[-3000:]
+
+        venv_python = Path(__file__).parent.parent / ".venv" / "bin" / "python"
+        read = subprocess.run(
+            [
+                str(venv_python),
+                "-c",
+                "import json, sys, lib3mf\n"
+                "m = lib3mf.get_wrapper().CreateModel(); m.QueryReader('3mf').ReadFromFile(sys.argv[1])\n"
+                "g = m.GetMetaDataGroup()\n"
+                "print(json.dumps({g.GetMetaData(i).GetName(): g.GetMetaData(i).GetValue()"
+                " for i in range(g.GetMetaDataCount())}))",
+                str(project / "prints" / "Plate.3mf"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        metadata = json.loads(read.stdout)
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=project, capture_output=True, text=True).stdout
+        assert metadata["Title"] == "Demo plate"
+        assert metadata["Material"] == "PETG"
+        assert metadata["GitCommitFull"] == commit.strip()
+        assert metadata["GitBranch"] == "main"
+
+    @skip_if_no_freecad
+    def test_run_mode_lost_techdraw_fails_run_and_names_item(self, tmp_path, example_fcstd_file):
+        """In run mode a screenshot job can end the shared GUI session; the lost TechDraw PDF fails the run (#51)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        config = (
+            "export:\n"
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
+            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
+            "     techdraw: {pages: []}}\n"
+        )
+        result = self._run_export_process(tmp_path / "run", config, "--gui-session", "run")
+        output = result.stdout + result.stderr
+        if (tmp_path / "run" / "docs" / "Drawing.pdf").exists():
+            assert result.returncode == 0, output[-2000:]
+            pytest.skip("The shared GUI session did not end early on this machine")
+        assert result.returncode != 0, output[-2000:]
+        assert "Drawing: TechDraw PDF" in output
 
 
 class TestMissingBodyIntegration:

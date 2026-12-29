@@ -110,6 +110,13 @@ def test_rejects_bad_body_source():
     assert [list(e.absolute_path) for e in errors] == [["export", 0, "body_source"]]
 
 
+def test_rejects_techdraw_format_other_than_pdf():
+    config = _valid_item(techdraw={"format": "svg"})
+    errors = _errors(config)
+    assert [list(e.absolute_path) for e in errors] == [["export", 0, "techdraw", "format"]]
+    assert not _errors(_valid_item(techdraw={"format": "pdf"}))
+
+
 @pytest.mark.parametrize(
     "rotation",
     [{"axis": [0, 0, 1]}, {"axis": [0, 1], "angle": 45}, {"axis": [0, 0, 1], "angle": "ninety"}, [0, 45]],

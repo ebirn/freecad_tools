@@ -37,6 +37,13 @@ sys.path.insert(0, str(_tools_dir))
 import fc_export  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _fresh_missing_outputs():
+    """missing_outputs is module state: an entry left by one test would make a later main() exit 1."""
+    with patch.object(fc_export, "missing_outputs", []):
+        yield
+
+
 def _write_stub_fcstd(path):
     """Write a minimal intact zip, so the stdlib FCStd check passes when FreeCAD.open is mocked."""
     with zipfile.ZipFile(path, "w") as archive:
@@ -2910,3 +2917,316 @@ class TestMultiDocument:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def _error_text(mock_error):
+    return "\n".join(str(c.args[0]) for c in mock_error.call_args_list)
+
+
+class TestMissingOutputsFailRun:
+    """A configured output that was not produced fails the run with a non-zero exit code (#51)."""
+
+    def _techdraw_item(self, tmp_path, name="demo"):
+        return {"name": name, "source": "x.FCStd", "techdraw": {"output_dir": str(tmp_path / "docs")}}
+
+    def test_failed_techdraw_pdf_is_recorded(self, tmp_path):
+        with (
+            patch("fc_export.export_techdraw_to_pdf", return_value=False),
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            fc_export.run_gui_tasks_for_item(
+                MagicMock(), self._techdraw_item(tmp_path), "demo", "x.FCStd", str(tmp_path), []
+            )
+        assert fc_export.missing_outputs == [f"demo: TechDraw PDF {tmp_path / 'docs' / 'demo.pdf'}"]
+        assert "Export item 'demo': TechDraw PDF" in _error_text(mock_error)
+
+    def test_techdraw_exception_is_recorded(self, tmp_path):
+        with patch("fc_export.export_techdraw_to_pdf", side_effect=RuntimeError("GUI crashed")):
+            result = fc_export.run_gui_tasks_for_item(
+                MagicMock(), self._techdraw_item(tmp_path), "demo", "x.FCStd", str(tmp_path), []
+            )
+        assert result["techdraw"]["success"] is False
+        assert len(fc_export.missing_outputs) == 1
+        assert fc_export.missing_outputs[0].startswith("demo: TechDraw PDF")
+
+    def test_failed_screenshots_stay_non_fatal(self, tmp_path):
+        item = {"name": "demo", "source": "x.FCStd", "screenshots": {"enabled": True}}
+        with patch("fc_export.run_screenshot_generation", return_value=(False, {"success": False, "error": "x"})):
+            fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert fc_export.missing_outputs == []
+
+    def test_bom_write_failure_is_recorded(self, tmp_path):
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "b.csv")}}
+        with (
+            patch("fc_export.extract_bom_from_assembly", return_value=[{"label": "A", "quantity": 1}]),
+            patch("bom_utils.write_bom_csv", return_value=False),
+        ):
+            result = fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert fc_export.missing_outputs == [f"demo: BOM CSV {tmp_path / 'b.csv'}"]
+        assert result["last_bom_csv"] is None
+
+    def test_bom_extraction_error_is_recorded(self, tmp_path):
+        item = {"name": "demo", "source": "x.FCStd", "bom": {"source": "parts", "output": str(tmp_path / "b.csv")}}
+        with patch("fc_export.extract_bom_from_parts", side_effect=RuntimeError("broken doc")):
+            fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert fc_export.missing_outputs == [f"demo: BOM CSV {tmp_path / 'b.csv'}"]
+        assert not (tmp_path / "b.csv").exists()
+
+    @pytest.mark.parametrize(
+        "extract",
+        [
+            lambda doc: fc_export.extract_bom_from_assembly(doc),
+            lambda doc: fc_export.extract_bom_from_spreadsheet(doc),
+            lambda doc: fc_export.extract_bom_from_parts(doc),
+        ],
+    )
+    def test_bom_extractors_raise_instead_of_returning_partial_bom(self, extract):
+        doc = MagicMock()
+        type(doc).Objects = property(lambda self: (_ for _ in ()).throw(RuntimeError("broken doc")))
+        with pytest.raises(RuntimeError, match="broken doc"):
+            extract(doc)
+
+    def test_slicer_without_output_file_fails(self, tmp_path):
+        item = {
+            "name": "demo",
+            "template": "template.3mf",
+            "slicer": {"enabled": True, "engine": "prusa", "output_dir": str(tmp_path), "prusa": {}},
+        }
+        with (
+            patch("fc_export.subprocess.run", return_value=MagicMock(returncode=0, stderr="", stdout="")),
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            ok = fc_export.run_slicer_for_export_item(item, str(tmp_path / "in.3mf"))
+        assert ok is False
+        assert "demo" in _error_text(mock_error) and "G-code" in _error_text(mock_error)
+
+    def _run_main(self, tmp_path, exports, session_mode="item", gui_only=True, **patches):
+        source_path = tmp_path / "example.FCStd"
+        _write_stub_fcstd(source_path)
+        for item in exports:
+            item["source"] = str(source_path)
+
+        def open_doc(_path):
+            doc = MagicMock()
+            doc.Name = "Doc"
+            doc.FileName = str(source_path)
+            doc.Objects = []
+            return doc
+
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", gui_only),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "gui_session_mode", session_mode),
+            patch.object(fc_export, "name_filter", None),
+            patch.object(fc_export, "PROJECT_ROOT", str(tmp_path)),
+            patch("fc_export.load_config", return_value=exports),
+            patch("fc_export.FreeCAD.open", side_effect=open_doc),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.warn_on_near_uniform_images"),
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            for target, kwargs in patches.items():
+                stack_patch = patch(target, **kwargs)
+                stack_patch.start()
+            try:
+                with pytest.raises(SystemExit):
+                    fc_export.main()
+            finally:
+                patch.stopall()
+        return mock_exit, _error_text(mock_error)
+
+    def test_item_mode_failed_techdraw_exits_non_zero_after_all_items(self, tmp_path):
+        exports = [self._techdraw_item(tmp_path, "one"), self._techdraw_item(tmp_path, "two")]
+        mock_pdf = MagicMock(side_effect=[False, True])
+        mock_exit, text = self._run_main(tmp_path, exports, **{"fc_export.export_techdraw_to_pdf": {"new": mock_pdf}})
+        assert mock_pdf.call_count == 2  # the second item still runs
+        mock_exit.assert_called_once_with(1)
+        assert "one: TechDraw PDF" in text and "two:" not in text
+
+    def test_item_mode_all_outputs_produced_exits_zero(self, tmp_path):
+        exports = [self._techdraw_item(tmp_path, "one")]
+        mock_exit, text = self._run_main(
+            tmp_path, exports, **{"fc_export.export_techdraw_to_pdf": {"return_value": True}}
+        )
+        mock_exit.assert_called_once_with(0)
+        assert text == ""
+
+    def _shared_jobs(self, tmp_path):
+        return [
+            {"name": "shots", "screenshots": {"enabled": True, "bodies": ["Body"]}},
+            {"name": "drawing", "techdraw": {"output_dir": str(tmp_path / "docs")}},
+        ]
+
+    def test_run_mode_lost_techdraw_job_exits_non_zero_and_names_item(self, tmp_path):
+        """The screenshot job ended the shared session: no result for the later TechDraw job."""
+        shared = {"shots": {"screenshots": {"success": False, "error": "Cannot access GUI view"}}}
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path),
+            session_mode="run",
+            **{"fc_export.run_gui_tasks_shared_session": {"return_value": shared}},
+        )
+        mock_exit.assert_called_once_with(1)
+        assert "Export item 'drawing': TechDraw PDF" in text
+        assert "drawing: TechDraw PDF" in text  # run summary
+        assert "shots" not in text  # screenshots stay non-fatal
+
+    def test_run_mode_without_result_file_exits_non_zero(self, tmp_path):
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path),
+            session_mode="run",
+            **{"fc_export.run_gui_tasks_shared_session": {"return_value": {}}},
+        )
+        mock_exit.assert_called_once_with(1)
+        assert "drawing: TechDraw PDF" in text
+
+    def test_run_mode_failed_merge_exits_non_zero(self, tmp_path):
+        shared = {"drawing": {"techdraw": {"success": True, "pages": [{"name": "P", "pdf_path": "/x/P.pdf"}]}}}
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path)[1:],
+            session_mode="run",
+            **{
+                "fc_export.run_gui_tasks_shared_session": {"return_value": shared},
+                "fc_export.merge_techdraw_pdfs": {"return_value": False},
+            },
+        )
+        mock_exit.assert_called_once_with(1)
+        assert "drawing: TechDraw PDF" in text
+
+    def test_run_mode_failed_page_export_exits_non_zero(self, tmp_path):
+        """A failed page gives no (partial) PDF, as in item mode; the PDF of an earlier run is removed."""
+        stale = tmp_path / "docs" / "drawing.pdf"
+        stale.parent.mkdir()
+        stale.write_text("pdf of an earlier run", encoding="utf-8")
+        pages = [{"name": "P1", "pdf_path": "/x/P1.pdf"}, {"name": "P2", "pdf_path": None, "error": "boom"}]
+        shared = {"drawing": {"techdraw": {"success": False, "pages": pages}}}
+        mock_merge = MagicMock(return_value=True)
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path)[1:],
+            session_mode="run",
+            **{
+                "fc_export.run_gui_tasks_shared_session": {"return_value": shared},
+                "fc_export.merge_techdraw_pdfs": {"new": mock_merge},
+            },
+        )
+        mock_exit.assert_called_once_with(1)
+        assert "drawing: TechDraw PDF" in text and "boom" in text
+        mock_merge.assert_not_called()
+        assert not stale.exists()
+
+    def test_run_mode_all_outputs_produced_exits_zero(self, tmp_path):
+        shared = {
+            "shots": {"screenshots": {"success": True, "images": []}},
+            "drawing": {"techdraw": {"success": True, "pages": [{"name": "P", "pdf_path": "/x/P.pdf"}]}},
+        }
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path),
+            session_mode="run",
+            **{
+                "fc_export.run_gui_tasks_shared_session": {"return_value": shared},
+                "fc_export.merge_techdraw_pdfs": {"return_value": True},
+            },
+        )
+        mock_exit.assert_called_once_with(0)
+        assert text == ""
+
+    def test_shared_session_error_is_logged(self, tmp_path):
+        def fake_run(cmd, **kwargs):
+            with open(cmd[2], encoding="utf-8") as f:
+                result_file = json.load(f)["result_file"]
+            with open(result_file, "w", encoding="utf-8") as f:
+                json.dump({"success": False, "error": "Cannot access GUI view", "results": {}}, f)
+            return MagicMock(returncode=1, stderr="", stdout="")
+
+        with (
+            patch("fc_export._find_freecad_gui_binary", return_value="/opt/FreeCAD"),
+            patch("fc_export.subprocess.run", side_effect=fake_run),
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            assert fc_export.run_gui_tasks_shared_session([{"name": "a"}], str(tmp_path)) == {}
+        assert "Cannot access GUI view" in _error_text(mock_error)
+
+    def test_stale_techdraw_pdf_and_bom_csv_are_removed(self, tmp_path):
+        stale_pdf = tmp_path / "docs" / "demo.pdf"
+        stale_pdf.parent.mkdir()
+        stale_pdf.write_text("pdf of an earlier run", encoding="utf-8")
+        stale_csv = tmp_path / "b.csv"
+        stale_csv.write_text("csv of an earlier run", encoding="utf-8")
+        item = {**self._techdraw_item(tmp_path), "bom": {"source": "parts", "output": str(stale_csv)}}
+        with (
+            patch("fc_export.export_techdraw_to_pdf", return_value=False),
+            patch("fc_export.extract_bom_from_parts", side_effect=RuntimeError("broken doc")),
+        ):
+            fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+        assert len(fc_export.missing_outputs) == 2
+        assert not stale_pdf.exists() and not stale_csv.exists()
+
+    def test_unsupported_techdraw_format_fails_item(self, tmp_path):
+        item = self._techdraw_item(tmp_path, "one")
+        item["techdraw"]["format"] = "svg"
+        mock_pdf = MagicMock(return_value=True)
+        mock_exit, text = self._run_main(tmp_path, [item], **{"fc_export.export_techdraw_to_pdf": {"new": mock_pdf}})
+        mock_exit.assert_called_once_with(1)
+        assert "techdraw.format 'svg' is not supported" in text
+        mock_pdf.assert_not_called()
+
+    def test_failed_slicer_is_recorded_and_later_items_still_run(self, tmp_path):
+        def fake_export(doc, bodies, output, *args, **kwargs):
+            Path(output).parent.mkdir(parents=True, exist_ok=True)
+            Path(output).write_text("3mf", encoding="utf-8")
+            return True
+
+        slicer = {"enabled": True, "engine": "prusa", "prusa": {}}
+        exports = [
+            {"name": n, "bodies": ["Body"], "output": str(tmp_path / f"{n}.3mf"), "slicer": dict(slicer)}
+            for n in ("one", "two")
+        ]
+        mock_slicer = MagicMock(side_effect=[False, True])
+        mock_exit, text = self._run_main(
+            tmp_path,
+            exports,
+            gui_only=False,
+            **{
+                "fc_export.export_bodies_to_3mf_with_template": {"side_effect": fake_export},
+                "fc_export.export_bodies": {"side_effect": fake_export},
+                "fc_export.run_slicer_for_export_item": {"new": mock_slicer},
+            },
+        )
+        assert mock_slicer.call_count == 2
+        mock_exit.assert_called_once_with(1)
+        assert "one: slicer G-code" in text and "two:" not in text
+
+    def test_run_mode_without_gui_binary_names_the_cause(self, tmp_path):
+        mock_exit, text = self._run_main(
+            tmp_path,
+            self._shared_jobs(tmp_path)[1:],
+            session_mode="run",
+            **{"fc_export._find_freecad_gui_binary": {"return_value": None}},
+        )
+        mock_exit.assert_called_once_with(1)
+        assert "FreeCAD GUI binary not found" in text
+        assert "ended early" not in text
+
+    @pytest.mark.parametrize("pdf_ok, heading", [(True, "Export Completed Successfully"), (False, "Export Failed")])
+    def test_final_heading_matches_result(self, tmp_path, pdf_ok, heading):
+        mock_section = MagicMock()
+        self._run_main(
+            tmp_path,
+            [self._techdraw_item(tmp_path)],
+            **{
+                "fc_export.export_techdraw_to_pdf": {"return_value": pdf_ok},
+                "fc_export.log_section": {"new": mock_section},
+            },
+        )
+        headings = [c.args[0] for c in mock_section.call_args_list]
+        assert heading in headings
+        other = "Export Failed" if pdf_ok else "Export Completed Successfully"
+        assert other not in headings

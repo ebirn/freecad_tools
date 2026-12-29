@@ -116,7 +116,7 @@
           "properties": {
             "pages": {"$ref": "#/$defs/stringList"},
             "output_dir": {"type": "string"},
-            "format": {"type": "string"},
+            "format": {"enum": ["pdf"]},
             "instructions": {"type": "string"}
           }
         },
