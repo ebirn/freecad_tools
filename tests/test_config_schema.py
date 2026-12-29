@@ -88,12 +88,62 @@ def _validate_text(tmp_path, text):
 def test_rejects_unknown_top_level_key_and_names_x_prefix(tmp_path):
     errors = _validate_text(tmp_path, "exports: []\n")
     assert len(errors) == 1
-    assert errors[0].startswith("<root>: 'exports' ")
+    assert errors[0].startswith("exports: unknown key (allowed: ")
     assert "x-" in errors[0]
 
 
 def test_accepts_x_extension_keys():
     assert _errors({"x-anchors": {"source": "a.FCStd"}, "export": []}) == []
+
+
+# One entry per closed definition: the object that gets an extra key, and its path in the error.
+CLOSED_OBJECTS = {
+    "export[0]": {},
+    "export[0].bodies[0]": {"bodies": [{"body": "Body"}]},
+    "export[0].bodies[0].rotation": {"bodies": [{"body": "Body", "rotation": {"axis": [0, 0, 1], "angle": 45}}]},
+    "export[0].plate": {"plate": {"size": [180, 180]}},
+    "export[0].techdraw": {"techdraw": {"output_dir": "docs"}},
+    "export[0].screenshots": {"screenshots": {"enabled": True}},
+    "export[0].slicer": {"slicer": {"enabled": True}},
+    "export[0].slicer.prusa": {"slicer": {"prusa": {"extra_args": []}}},
+    "export[0].slicer.orca": {"slicer": {"orca": {"extra_args": []}}},
+    "export[0].bom": {"bom": {"source": "auto"}},
+    "export[0].bom[0]": {"bom": [{"source": "auto"}]},
+    "export[0].documents[0]": {"documents": [{"source": "b.FCStd", "bodies": ["Lid"]}]},
+}
+
+
+def _config_with_key(path, extra, key):
+    """Return a valid config with key added to the object at path."""
+    config = json.loads(json.dumps(_valid_item(**extra)))
+    target = config
+    for part in re.findall(r"\w+", path):
+        target = target[int(part) if part.isdigit() else part]
+    target[key] = 1
+    return config
+
+
+@pytest.mark.parametrize(("path", "extra"), CLOSED_OBJECTS.items(), ids=list(CLOSED_OBJECTS))
+def test_rejects_unknown_key_and_names_its_path(tmp_path, path, extra):
+    errors = _validate_text(tmp_path, yaml.safe_dump(_config_with_key(path, extra, "tpyo")))
+    assert len(errors) == 1
+    assert errors[0].startswith(f"{path}.tpyo: unknown key (allowed: ")
+
+
+@pytest.mark.parametrize(("path", "extra"), CLOSED_OBJECTS.items(), ids=list(CLOSED_OBJECTS))
+def test_accepts_x_extension_key_below_top_level(path, extra):
+    assert _errors(_config_with_key(path, extra, "x-note")) == []
+
+
+def test_reports_each_unknown_key(tmp_path):
+    item = _valid_item(plat={"size": [20, 20]}, bodies=[{"body": "Body", "postion": [500, 0, 0]}])
+    errors = _validate_text(tmp_path, yaml.safe_dump(item))
+    assert [e.split(":")[0] for e in errors] == ["export[0].bodies[0].postion", "export[0].plat"]
+
+
+def test_body_mapping_requires_body():
+    errors = _errors(_valid_item(bodies=[{"rotation": [0, 0, 45]}]))
+    assert [e.validator for e in errors] == ["required"]
 
 
 def test_rejects_removed_param1_name_format(tmp_path):
@@ -119,7 +169,16 @@ def test_rejects_techdraw_format_other_than_pdf():
 
 @pytest.mark.parametrize(
     "rotation",
-    [{"axis": [0, 0, 1]}, {"axis": [0, 1], "angle": 45}, {"axis": [0, 0, 1], "angle": "ninety"}, [0, 45]],
+    [
+        {"axis": [0, 0, 1]},
+        {"axis": [0, 1], "angle": 45},
+        {"axis": [0, 0, 1], "angle": "ninety"},
+        {"axis": [0, 0, 1], "angle": "90"},
+        {"axis": [0, 0, 0], "angle": 45},
+        {"axis": [0.0, 0, 0], "angle": 45},
+        [0, 45],
+        ["0", "0", "45"],
+    ],
 )
 def test_rejects_malformed_rotation(rotation):
     errors = _errors(_valid_item(bodies=["Body", {"body": "Body", "rotation": rotation}]))
@@ -202,6 +261,49 @@ def _raise_exit(code=0):
     raise SystemExit(code)
 
 
+class TestExportSchemaCheck:
+    """Every mode of export.py that loads the config checks the schema before it starts FreeCAD (#86)."""
+
+    @pytest.fixture(autouse=True)
+    def _real_exit(self, monkeypatch):
+        monkeypatch.setattr(sys, "exit", _raise_exit)
+
+    @pytest.mark.parametrize(
+        "flags",
+        [[], ["--name", "a"], ["--list-exports"], ["--gui-only"], ["--screenshots-only"], ["--slicer-dry-run"]],
+        ids=lambda f: " ".join(f) or "export",
+    )
+    def test_invalid_config_exits_1_before_freecad(self, tmp_path, caplog, flags):
+        config_file = tmp_path / "bad.yml"
+        config_file.write_text("export:\n  - {name: a, source: a.FCStd, plat: {size: [20, 20]}}\n")
+
+        with (
+            patch.object(sys, "argv", ["export.py", str(config_file), *flags]),
+            patch("export.subprocess.run", return_value=MagicMock(returncode=0)) as run,
+            pytest.raises(SystemExit) as exc,
+        ):
+            export_cli.main()
+
+        assert exc.value.code == 1
+        assert "Config schema error: export[0].plat: unknown key" in caplog.text
+        run.assert_not_called()
+
+    def test_printables_rejects_invalid_config(self, tmp_path, caplog):
+        config_file = tmp_path / "bad.yml"
+        config_file.write_text("export: []\nprintables: {title: T, files: [a.3mf]}\nprintable: {}\n")
+
+        with (
+            patch.object(sys, "argv", ["export.py", str(config_file), "--printables"]),
+            patch("export.printables.build_package") as build,
+            pytest.raises(SystemExit) as exc,
+        ):
+            export_cli.main()
+
+        assert exc.value.code == 1
+        assert "Config schema error: printable: unknown key" in caplog.text
+        build.assert_not_called()
+
+
 class TestDryRunSchemaCheck:
     @pytest.fixture(autouse=True)
     def _real_exit(self, monkeypatch):
@@ -224,7 +326,7 @@ class TestDryRunSchemaCheck:
 
         assert code != 0
         assert "export[0].body_source: 'bodies' is not one of ['config', 'properties', None]" in caplog.text
-        run.assert_called_once()  # existing fc_export checks still run
+        run.assert_not_called()
 
     def test_dry_run_passes_valid_config(self, caplog):
         code, run = self._run_dry_run(_repo_root / "examples" / "config.yml")
@@ -275,4 +377,4 @@ class TestDryRunSchemaCheck:
 
         assert exc.value.code == 1
         assert f"Config schema check: {config_file}" in caplog.text
-        assert "'exports'" in caplog.text
+        assert "exports: unknown key" in caplog.text

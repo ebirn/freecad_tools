@@ -60,7 +60,7 @@ def validate_config_schema(config_path):
     import yaml
 
     schema = json.loads((Path(__file__).parent / "config.schema.json").read_text())
-    with open(config_path) as f:
+    with open(config_path, "rb") as f:  # yaml detects the encoding
         try:
             config = yaml.safe_load(f)
         except yaml.YAMLError as exc:
@@ -68,6 +68,12 @@ def validate_config_schema(config_path):
     errors = []
     for error in jsonschema.Draft202012Validator(schema).iter_errors(config):
         location = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path).lstrip(".")
+        if error.validator == "additionalProperties":
+            prefix = f"{location}." if location else ""
+            allowed = f"(allowed: {', '.join(error.schema['properties'])}, and keys that start with 'x-')"
+            unknown = [k for k in error.instance if k not in error.schema["properties"] and not k.startswith("x-")]
+            errors += [f"{prefix}{key}: unknown key {allowed}" for key in unknown]
+            continue
         hint = error.schema.get("errorMessage") if isinstance(error.schema, dict) else None
         errors.append(f"{location or '<root>'}: {error.message}" + (f" ({hint})" if hint else ""))
     return sorted(errors)
@@ -274,6 +280,24 @@ def main():
     logger.debug(f"PROJECT_ROOT: {PROJECT_ROOT}")
     logger.debug(f"CONFIG_FILE: {CONFIG_FILE}")
 
+    # Validate the file fc_export.py will load: CONFIG_FILE, else FREECAD_TOOLS_CONFIG; it ignores non-.yml/.yaml.
+    schema_target = CONFIG_FILE or os.environ.get("FREECAD_TOOLS_CONFIG")
+    schema_errors = []
+    if not schema_target or not str(schema_target).endswith((".yml", ".yaml")):
+        logger.warning(f"Config schema check skipped: no .yml/.yaml config file to validate ({schema_target})")
+    else:
+        try:
+            schema_errors = validate_config_schema(schema_target)
+            logger.info(f"Config schema check: {schema_target}")
+        except ImportError:
+            logger.warning(
+                "Config schema check skipped: jsonschema is not installed (run 'uv sync' or 'pip install jsonschema')"
+            )
+    for error in schema_errors:
+        logger.error(f"Config schema error: {error}")
+    if schema_errors:
+        sys.exit(1)
+
     if args.printables:
         try:
             printables.build_package(CONFIG_FILE, PROJECT_ROOT, output_root=args.output_root)
@@ -321,24 +345,8 @@ def main():
         if args.output_root:
             fc_args.extend(["--output-root", args.output_root])
 
-        # Validate the file fc_export.py will load: CONFIG_FILE, else FREECAD_TOOLS_CONFIG; it ignores non-.yml/.yaml.
-        schema_target = CONFIG_FILE or os.environ.get("FREECAD_TOOLS_CONFIG")
-        schema_errors = []
-        if not schema_target or not str(schema_target).endswith((".yml", ".yaml")):
-            logger.warning(f"Config schema check skipped: no .yml/.yaml config file to validate ({schema_target})")
-        else:
-            try:
-                schema_errors = validate_config_schema(schema_target)
-                logger.info(f"Config schema check: {schema_target}")
-            except ImportError:
-                logger.warning(
-                    "Config schema check skipped: jsonschema is not installed (run 'uv sync' or 'pip install jsonschema')"
-                )
-        for error in schema_errors:
-            logger.error(f"Config schema error: {error}")
-
         result = subprocess.run(fc_args, env=env, text=True)
-        sys.exit(result.returncode or (1 if schema_errors else 0))
+        sys.exit(result.returncode)
 
     # Normal execution mode
     fc_args = [sys.executable, str(FC_EXPORT_SCRIPT)]

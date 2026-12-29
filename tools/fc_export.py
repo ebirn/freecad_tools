@@ -1667,7 +1667,7 @@ def validate_documents_config(item):
         where = f"{prefix}: documents[{index}]"
         if not isinstance(entry, dict) or not isinstance(entry.get("source"), str) or not entry["source"]:
             return False, f"{where} must be a mapping with a source file, got {entry!r}"
-        unknown = sorted(set(entry) - {"source", "bodies"})
+        unknown = sorted(k for k in set(entry) - {"source", "bodies"} if not str(k).startswith("x-"))
         if unknown:
             return False, (
                 f"{where} has unknown keys {unknown}; an entry has only source and bodies. "
@@ -1680,6 +1680,24 @@ def validate_documents_config(item):
             if not (ids and isinstance(ids[0], str) and ids[0]):
                 return False, f"{where}: body {spec!r} must be a Name or Label, or a mapping with a body key"
     return True, None
+
+
+def rotation_problem(rotation):
+    """Return why a body rotation is invalid, or None. None (no rotation) is valid."""
+    if rotation is None:
+        return None
+    if not isinstance(rotation, dict):
+        return None if _is_vector3(rotation) else "expected 3 numbers [x, y, z] or {axis: [x, y, z], angle: deg}"
+    axis = rotation.get("axis")
+    if not _is_vector3(axis):
+        return "axis must be 3 numbers"
+    if not any(axis):
+        return "axis must not be [0, 0, 0]"
+    return None if _is_number(rotation.get("angle")) else "angle must be a number"
+
+
+def _is_vector3(value):
+    return isinstance(value, (list, tuple)) and len(value) == 3 and all(_is_number(v) for v in value)
 
 
 def parse_body_specs(bodies_config):
@@ -1721,41 +1739,11 @@ def parse_body_specs(bodies_config):
             rotation = body_spec.get("rotation")
             position = body_spec.get("position")
 
-            # Validate rotation if provided
-            if rotation is not None:
-                if isinstance(rotation, dict):
-                    # Axis+Angle format: {"axis": [x, y, z], "angle": deg}
-                    if "axis" in rotation and "angle" in rotation:
-                        axis = rotation.get("axis")
-                        angle = rotation.get("angle")
-                        if isinstance(axis, (list, tuple)) and len(axis) == 3:
-                            if isinstance(angle, (int, float)):
-                                # Valid axis+angle format, keep as-is
-                                pass
-                            else:
-                                logger.warning(f"Invalid rotation angle (expected number): {angle}")
-                                rotation = None
-                        else:
-                            logger.warning(f"Invalid rotation axis (expected 3-element list): {axis}")
-                            rotation = None
-                    else:
-                        logger.warning(f"Invalid rotation dict (expected 'axis' and 'angle' keys): {rotation}")
-                        rotation = None
-                elif isinstance(rotation, (list, tuple)):
-                    # Euler angle format: [x, y, z]
-                    if len(rotation) != 3:
-                        logger.warning(f"Invalid rotation (expected 3 values): {rotation}")
-                        rotation = None
-                    # Validate all are numbers
-                    else:
-                        try:
-                            _ = [float(v) for v in rotation]
-                        except (TypeError, ValueError):
-                            logger.warning(f"Invalid rotation values (expected numbers): {rotation}")
-                            rotation = None
-                else:
-                    logger.warning(f"Invalid rotation type (expected list or dict): {type(rotation)}")
-                    rotation = None
+            # load_config() rejects an invalid rotation; this covers callers that skip it
+            problem = rotation_problem(rotation)
+            if problem:
+                logger.warning(f"Invalid rotation {rotation!r}: {problem}")
+                rotation = None
 
             # Validate position if provided
             if position is not None:
@@ -2034,6 +2022,17 @@ def load_config():
         for document in item.get("documents") or []:
             document["source"] = resolve_relative_path(document["source"], base_dir)
 
+        document_bodies = [spec for document in item.get("documents") or [] for spec in document["bodies"]]
+        for spec in [*(item.get("bodies") or []), *document_bodies]:
+            problem = rotation_problem(spec.get("rotation")) if isinstance(spec, dict) else None
+            if problem:
+                logger.error(
+                    f"Export item '{export_name}': body '{spec.get('body')}': "
+                    f"invalid rotation {spec['rotation']!r}: {problem}"
+                )
+                remove_stale_output(item.get("output"))
+                sys.exit(1)
+
     return result
 
 
@@ -2083,14 +2082,8 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def transform_value_problem(body_id, rotation, position):
-    """Return a config error if rotation or position holds a value that is not a number, else None."""
-    if isinstance(rotation, dict):
-        rotation_values = [*rotation.get("axis", []), rotation.get("angle")]
-    else:
-        rotation_values = list(rotation or [])
-    if not all(_is_number(v) for v in rotation_values):
-        return f"body '{body_id}': rotation values must be numbers, got {rotation!r}"
+def position_value_problem(body_id, position):
+    """Return a config error if position holds a value that is not a number, else None."""
     if not all(_is_number(v) for v in position or []):
         return f"body '{body_id}': position values must be numbers, got {position!r}"
     return None
@@ -2108,7 +2101,7 @@ def plate_part_shapes(doc, bodies):
     for body_id, rotation, position in parse_body_specs(bodies):
         obj, obj_name, obj_label = resolve_object_identifier(doc, body_id)
         obj_label = export_label(obj, obj_label) if obj is not None else obj_label
-        if obj is None or not has_shape(obj) or transform_value_problem(body_id, rotation, position):
+        if obj is None or not has_shape(obj) or position_value_problem(body_id, position):
             continue  # reported by the body name check or by check_plate
         seen[obj_name] = seen.get(obj_name, 0) + 1
         part = obj_label if seen[obj_name] == 1 else f"{obj_label} #{seen[obj_name]}"
@@ -2136,7 +2129,9 @@ def bed_problems(part, bbox, size):
 
 def check_plate(doc, bodies, size):
     """Check that all parts lie on the bed and that no two parts share volume. Returns problem strings."""
-    problems = [p for spec in parse_body_specs(bodies) if (p := transform_value_problem(*spec))]
+    problems = [
+        p for body_id, _, position in parse_body_specs(bodies) if (p := position_value_problem(body_id, position))
+    ]
     parts = plate_part_shapes(doc, bodies)
     for part, shape in parts:
         problems += bed_problems(part, shape.BoundBox, size)

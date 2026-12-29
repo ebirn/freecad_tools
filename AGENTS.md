@@ -83,8 +83,8 @@ just clean                     # rm -rf test_output/*
 CLI: `python3 tools/export.py [config_file] [options]`, installed as `freecad-export`. Run
 `python3 tools/export.py --help` for all options. The main modes:
 
-- `--dry-run`: validate the config against `tools/config.schema.json`, open each source document and check
-  every configured name. No output is written. `--slicer-dry-run` builds slicer commands without running them.
+- `--dry-run`: open each source document and check every configured name. No output is written.
+  `--slicer-dry-run` builds slicer commands without running them.
 - `--name X`, `--list-exports`, `--gui-only`, `--screenshots-only`, `--gui-session item|run`,
   `--output-root PATH`, `-v`.
 - `--doctor [--json]`: check Python, freecadcmd, the FreeCAD GUI binary, lib3mf, slicers and the config.
@@ -129,8 +129,12 @@ TechDraw PDF export and screenshots need the FreeCAD GUI binary, not freecadcmd.
 (`--gui-session item`, default). `tools/gui_batch_run.py` runs all GUI jobs of a run in one session
 (`--gui-session run`).
 
-`--dry-run` in `tools/export.py` also validates the config with `validate_config_schema()` (jsonschema). A
-missing body, a body without shape, or a corrupt or unreadable `.FCStd` file (`check_fcstd_readable()`) fails
+`tools/export.py` validates the config with `validate_config_schema()` (jsonschema) in every mode that loads it,
+before FreeCAD starts. `--batch` starts `export.py` for each job, so each job has the check. `--doctor` has its
+own config check. `load_config()` rejects an invalid rotation itself, because `fc_export.py` can run without
+`export.py`.
+
+A missing body, a body without shape, or a corrupt or unreadable `.FCStd` file (`check_fcstd_readable()`) fails
 the export and the dry run with a non-zero exit code. A failed item writes no 3MF and removes a 3MF left from
 an earlier run.
 
@@ -168,8 +172,9 @@ An env override is used only if it names an executable file. Windows paths are s
 
 - Discovery order (`get_config_candidates()`): `.freecad_tools/config.yml`, `.freecad_tools/export.yml`
   (legacy), `export_config.yml` (legacy).
-- Top-level keys: `export`, `output_root`, `printables`, `macros`, `$schema`. Unknown top-level keys fail the
-  schema check; keys that start with `x-` are allowed.
+- Top-level keys: `export`, `output_root`, `printables`, `macros`, `$schema`. Unknown keys fail the
+  schema check at the top level and in export items with their nested sections. Keys that start with `x-` are
+  allowed. When the code reads a new key, add it to `tools/config.schema.json`.
 - `output_root` (CLI `--output-root` > env `FREECAD_TOOLS_OUTPUT_ROOT` > config > project root) relocates all
   relative output paths: 3MF, STL, TechDraw, screenshots, BOM, slicer G-code. Default paths (for example
   `prints/<name>.3mf`) are relative to the output root.
@@ -459,9 +464,9 @@ auto-discovery`.
 Exit 0 means that every item wrote its 3MF. Exit 1 means that the run stopped at the first failed item: that
 item has no 3MF (an old one is removed), and the items after it did not run.
 
-Only `--dry-run` runs the schema check. A plain export accepts a config that fails it: an invalid rotation only
-logs `Invalid rotation (expected 3 values): [0, 0]`, the body is exported without rotation, and the exit code is
-0. Run `--dry-run` after each config change.
+Every command in this loop checks the config against the schema first. If the check fails, the command logs
+`Config schema error: ...` lines, does not start FreeCAD, and exits 1. It does not change output files from an
+earlier run. Only `--dry-run` checks the configured names of all items before an export.
 
 Other options: `--slicer-dry-run` builds slicer commands without running them. `--gui-only` runs only TechDraw
 and screenshots (no 3MF). `--screenshots-only` runs only screenshots. `--output-root PATH` moves all outputs. `-v`
@@ -480,8 +485,9 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 | `cannot open '<file>': the file is corrupt or not a readable FCStd file (not a complete zip archive)` | Restore the file from git, or ask the operator for a good copy. Do not repair it. |
 | `part 'Cube001' is 67.50 mm over the bed edge at X max (bed 5 x 5 mm)` | Change `position` or `rotation`, or correct `plate.size`. |
 | `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
-| `Config schema error: <root>: 'exports' does not match any of the regexes: '^x-' (allowed top-level keys: ...)` | Correct the key. Start your own top-level keys with `x-`. |
+| `Config schema error: export[0].plat: unknown key (allowed: name, source, ...)` | Correct the key. Start your own keys with `x-`. |
 | `Config schema error: export[0].bodies[1].rotation: [0, 0] is too short` | Correct the value at that path: item 0 of `export`, entry 1 of its `bodies`. |
+| `Export item 'a': body 'Cube': invalid rotation [0, 90]: expected 3 numbers ...` | Correct `rotation`. This message comes from the pre-commit hooks, which do not check the schema. |
 | `Config file not found. Tried: .freecad_tools/config.yml, .freecad_tools/export.yml, export_config.yml` | Run from the repository root, or pass `--config PATH`. |
 | `FreeCAD interpreter not found. Checked paths:` | Run `--doctor`, then set `FREECAD_CMD`. |
 | `FreeCAD GUI binary not found. TechDraw PDF export requires the GUI binary.` | Set `FREECAD_GUI_BINARY`. |
@@ -499,8 +505,7 @@ bodies" list when a Label could also be a Name.
    `missing` entry.
 3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
 4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
-   change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`,
-   `Invalid rotation ...`.
+   change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`.
 5. Run again with `-v` to see how each name resolved.
 
 ### Config, output root and schema
