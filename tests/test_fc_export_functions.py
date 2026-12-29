@@ -228,6 +228,22 @@ class TestConfigureLogging:
         assert isinstance(logger, logging.Logger)
 
 
+class TestLogEncoding:
+    """Log lines hold arrows and check marks; a cp1252 log file cannot hold them (#101)."""
+
+    RECORD = logging.LogRecord("x", logging.INFO, __file__, 1, "\u2192 done \u2713 \u26a0", None, None)
+
+    def test_log_file_is_utf8(self, tmp_path):
+        log_file = tmp_path / "x.log"
+        with patch("fc_export.sys.stderr"), patch("locale.getpreferredencoding", return_value="cp1252"):
+            file_handler = fc_export._log_handlers(str(log_file))[0]
+            assert file_handler.encoding == "utf-8"
+            file_handler.handle(self.RECORD)
+            file_handler.close()
+
+        assert "\u2192 done \u2713 \u26a0" in log_file.read_text(encoding="utf-8")
+
+
 class TestResolveObjectIdentifier:
     """Tests for resolving FreeCAD objects by Name or Label."""
 

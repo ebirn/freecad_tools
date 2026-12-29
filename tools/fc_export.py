@@ -105,6 +105,17 @@ def parse_args():
     return parser.parse_args()
 
 
+def _log_handlers(log_file):
+    """File and console handlers. stderr escapes a character it cannot encode; a file would raise instead."""
+    handlers = [logging.StreamHandler(sys.stderr)]
+    try:
+        # Log lines hold arrows and check marks, which the Windows default file encoding (cp1252) cannot encode.
+        handlers.insert(0, logging.FileHandler(log_file, encoding="utf-8"))
+    except OSError:
+        pass
+    return handlers
+
+
 def configure_logging(verbose=False, log_level_env=None):
     """Configure logging with optional verbose override."""
     if verbose:
@@ -121,11 +132,7 @@ def configure_logging(verbose=False, log_level_env=None):
     # Clean console format: LEVEL - message (no module name)
     console_format = "%(levelname)s - %(message)s"
     file_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    handlers = [logging.StreamHandler(sys.stderr)]
-    try:
-        handlers.insert(0, logging.FileHandler(log_file))
-    except OSError:
-        pass
+    handlers = _log_handlers(log_file)
 
     logging.basicConfig(
         level=log_level,
