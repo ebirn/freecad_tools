@@ -1395,6 +1395,11 @@ class TestExportWithoutTemplate:
         mock_3mf.assert_called_once()
         assert mock_3mf.call_args.args[3] is None
 
+    def test_no_default_template(self, tmp_path):
+        """A bundled default would put the settings of another printer into the 3MF (#99)."""
+        assert fc_export.resolve_template_path(None) is None
+        assert fc_export.resolve_template_path(str(tmp_path / "missing.3mf")) is None
+
     def test_template_in_freecad_tools_dir_is_found(self, tmp_path):
         """load_config makes the name absolute against the project root, so the lookup must start there."""
         (tmp_path / ".freecad_tools").mkdir()

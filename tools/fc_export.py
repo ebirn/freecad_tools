@@ -1267,33 +1267,19 @@ logger.debug("FreeCAD modules successfully available, proceeding with main()")
 
 def resolve_template_path(template_name):
     """
-    Resolve template 3MF file path.
-    Try locations in order:
-    1. If template_name is None, use default template from examples/
-    2. Check if template_name is absolute path that exists
-    3. Check in current directory
-    4. Check in project's .freecad_tools/ directory
-    5. Fallback to examples/default.3mf if available
+    Resolve the template 3MF file of an export item.
+
+    Lookup order: the path as given, then `.freecad_tools/<file name>` beside it. There is no default template:
+    an item without a template, or with a template that does not exist, gets a 3MF without slicer settings.
 
     Args:
-        template_name: Name or path of template file, or None to use default
+        template_name: Name or path of the template file, or None
 
     Returns:
-        Absolute path to template if found, None otherwise
+        Absolute path to the template if found, None otherwise
     """
-    # Try to find freecad_tools default template (examples/default.3mf)
-    script_dir = os.path.dirname(os.path.abspath(__file__))  # tools/
-    tools_root = os.path.dirname(script_dir)  # freecad_tools/
-    default_template = os.path.join(tools_root, "examples", "default.3mf")
-
-    # If no template specified, use default
     if not template_name:
-        if os.path.exists(default_template):
-            logger.debug(f"Using default template: {default_template}")
-            return default_template
-        else:
-            logger.debug("No template specified and no default available")
-            return None
+        return None
 
     # Try as absolute path first
     if os.path.isabs(template_name) and os.path.exists(template_name):
@@ -1314,12 +1300,7 @@ def resolve_template_path(template_name):
         logger.debug(f"Found template in .freecad_tools/: {abs_path}")
         return abs_path
 
-    # Fallback to default template
-    if os.path.exists(default_template):
-        logger.info(f"Template '{template_name}' not found, using default: {default_template}")
-        return default_template
-
-    logger.warning(f"Template '{template_name}' not found and no default available")
+    logger.warning(f"Template '{template_name}' not found: the 3MF gets no slicer settings")
     return None
 
 
