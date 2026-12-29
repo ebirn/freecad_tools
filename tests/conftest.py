@@ -52,6 +52,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "requires_freecad: marks tests that require FreeCAD")
 
 
+def pytest_unconfigure(config):
+    """Flush the report: freecadcmd exits without flushing Python's stdout, which cuts off the failure summary."""
+    sys.stdout.flush()
+
+
 # Test data paths
 PROJECT_ROOT = Path(__file__).parent.parent
 EXAMPLES_DIR = PROJECT_ROOT / "examples"

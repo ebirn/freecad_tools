@@ -48,6 +48,21 @@ CI unit test run with coverage (`.github/workflows/ci.yml`):
 python -m pytest tests/ --ignore=tests/test_fc_export_integration.py --cov=tools -q
 ```
 
+Tests that need FreeCAD, and where they run:
+
+| Tests | CI (`.github/workflows/integration.yml`) | Local |
+|-------|------------------------------------------|-------|
+| `tests/test_fc_export_integration.py` | yes, in the `freecad-latest` image | `make test-integration` |
+| `TestDryRunCli` in `tests/test_config_backward_compat.py` | yes | `make test`, skipped without freecadcmd |
+| `--dry-run` of `tests/export_test_config.yml` and a real export of `basic_export` | yes | `just export-item basic_export` |
+| `test_run_orca_slicer_real_execution` | no, skipped: the image has no OrcaSlicer | `make test-integration` |
+| `tests/test_macros_bundled_python.py` | no | command below |
+| Full export of `tests/export_test_config.yml` (slicers, screenshots, TechDraw) | no | `just export` |
+
+`FREECAD_TOOLS_REQUIRE_FREECAD=1` makes `tests/test_fc_export_integration.py` fail instead of skip when FreeCAD
+is not found. The CI job sets it. The job takes FreeCAD from the image of the last `main` and the code from the
+checkout.
+
 Macro check with FreeCAD's bundled Python (must pass for every new macro import):
 
 ```bash
@@ -347,6 +362,7 @@ New tasks use the "Development Task" issue template (`.github/ISSUE_TEMPLATE/tas
 | Workflow | Purpose |
 |----------|---------|
 | `.github/workflows/ci.yml` | lint, format, pylint, unit tests with coverage, package build |
+| `.github/workflows/integration.yml` | FreeCAD integration tests and one real export in the `freecad-latest` image. Not part of `ci.yml`, because the image build needs a green `CI` run |
 | `.github/workflows/codeql.yml` | CodeQL for Python and workflows; required by the ruleset |
 | `.github/workflows/release.yml` | on a `v*` tag: PyPI publish (`publish-pypi.yml`) and GitHub release with the distributions |
 | `.github/workflows/build-container-image.yml` | container images to GHCR after CI passes |
