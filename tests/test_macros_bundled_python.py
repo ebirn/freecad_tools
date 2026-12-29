@@ -20,6 +20,7 @@ Key constraint: Macros must work STANDALONE in FreeCAD GUI without requiring:
 """
 
 import sys
+import types
 from pathlib import Path
 
 # Track whether we're running inside FreeCAD
@@ -232,6 +233,29 @@ def test_config_section_resolution():
         return False
 
 
+def test_text_stamp_imports():
+    """Verify text_stamp.py can be imported with bundled packages only."""
+    macros_dir = Path(__file__).parent.parent / "macros"
+    if str(macros_dir) not in sys.path:
+        sys.path.insert(0, str(macros_dir))
+
+    # text_stamp.py needs the FreeCAD module; outside FreeCAD an empty stand-in lets the other imports run.
+    before = dict(sys.modules)
+    sys.modules.setdefault("FreeCAD", types.ModuleType("FreeCAD"))
+    try:
+        import text_stamp  # noqa: F401
+
+        print("[PASS] text_stamp.py imports successfully")
+        return True
+    except ImportError as e:
+        print("[FAIL] text_stamp.py import failed: " + str(e))
+        return False
+    finally:
+        for name in ("FreeCAD", "text_stamp"):
+            if name not in before:
+                sys.modules.pop(name, None)
+
+
 def run_all_tests():
     """Run all tests and report summary."""
     context_label = "IN FREECAD" if FREECAD_CONTEXT else "STANDALONE"
@@ -250,6 +274,7 @@ def run_all_tests():
         ("macro_helper FreeCAD Detection", test_macro_helper_freecad_check),
         ("macro_helper Functions", test_macro_helper_functions),
         ("Config Section Resolution", test_config_section_resolution),
+        ("text_stamp.py Imports", test_text_stamp_imports),
     ]
 
     results = {}
