@@ -159,16 +159,15 @@ Expected result: a release `v1.0.0` with the assets `<bundle_name>-v1.0.0.zip` a
 
 ### Pin the freecad_tools version
 
-Your repository refers to `freecad_tools` in three places:
+Your repository refers to `freecad_tools` in two places:
 
 | Place | Value in the examples |
 | --- | --- |
-| `uses:` in the workflows | `@v0.9.0` |
-| `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.9.0` |
-| `rev:` in `.pre-commit-config.yaml` | `v0.9.0` |
+| `uses:` in the workflows | `@v0.10.0` |
+| `rev:` in `.pre-commit-config.yaml` | `v0.10.0` |
 
-Change the workflow reference and `container_image` together. Versions after `v0.9.0` select the image
-themselves, so `container_image` is not necessary with them. Reference: [Pinning](#pinning).
+The workflow reference also selects the container image. If you upgrade from `v0.9.0` or older, remove
+`container_image` from your workflows. Reference: [Pinning](#pinning).
 
 ### Upgrade freecad_tools
 
@@ -180,7 +179,7 @@ Do these steps when you change the pinned version:
 3. In your project, run `freecad-export --doctor --config .freecad_tools/config.yml` and
    `freecad-export --dry-run`. The dry run also validates the config against the schema.
 4. Fix each error and each deprecation warning. Reference: [Backward Compatibility](#backward-compatibility).
-5. On a branch, change the three places in the table above and open a pull request. Expected result:
+5. On a branch, change the two places in the table above and open a pull request. Expected result:
    the pull request check of Step 4 passes with the new version.
 6. Merge the pull request, then start the nightly workflow by hand: `gh workflow run nightly.yml`.
 
@@ -344,7 +343,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.10.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -469,7 +468,7 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 
 #### Pinning
 
-The examples pin to the release `v0.9.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
+The examples pin to the release `v0.10.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
 directory (#57), and the registry has no image for it.
 
 If you do not set `container_image`, the workflow selects the image from its own reference:
@@ -484,7 +483,7 @@ If you set `container_image`, the workflow uses that image. If the image does no
 the image and the reference.
 
 `v0.9.0` and older versions do not select the image: they use `freecad-latest`. With these versions, set
-`container_image` to the same version, as the examples do:
+`container_image` to the same version:
 
 ```yaml
 jobs:
@@ -504,7 +503,8 @@ Select the reference by how you want to get new versions:
 An image exists only if CI passed and the image build ran for that tag or commit. The registry
 keeps the image of a commit only if the commit has a Git tag or is recent. Look the image up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
-On 2026-12-29 there were images for `v0.5.0`, `v0.7.0`, `v0.8.0` to `v0.8.2` and `v0.9.0`, and none for `v0.6.0`.
+On 2026-12-30 there were images for `v0.5.0`, `v0.7.0`, `v0.8.0` to `v0.8.2`, `v0.9.0` and `v0.10.0`, and none for
+`v0.6.0`.
 
 ### Publishing Runbooks (Operator Guide)
 

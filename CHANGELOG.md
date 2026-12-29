@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.10.0`. The caller
+  workflows do not set `container_image`, because the version selects the image.
+
 ## [v0.10.0] - 2026-12-30
 
 ### Added
