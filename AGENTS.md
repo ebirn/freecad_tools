@@ -242,6 +242,11 @@ Files:
 - `doc.recompute()` can hang in GUI builds. Make it opt-in.
 - In `-c` mode, `FreeCADGui` can import without a 3D view. Create and activate one before
   `activeView().saveImage()`.
+- In a document with a TechDraw page, the page is the active view and has no `saveImage()`. Take the 3D view
+  from `gui_doc.mdiViewsOfType("Gui::View3DInventor")`.
+- After `closeDocument()` of a document with a TechDraw page, the next `exportPageAsPdf()` in the same process
+  can crash FreeCAD.
+- A `PartDesign::Body` draws nothing while its `Tip` is hidden.
 - `sys.exit()` can leave a GUI subprocess running. Call `os._exit()` after the result file is written.
 - FreeCAD can load a truncated `.FCStd` in part without an error. Check the zip archive before
   `FreeCAD.open()` (see `check_fcstd_readable()`).
@@ -477,8 +482,11 @@ auto-discovery`.
 5. Run `freecad-export` to export all items.
 6. Check the exit code and that each output file exists.
 
-Exit 0 means that every item wrote its 3MF. Exit 1 means that the run stopped at the first failed item: that
-item has no 3MF (an old one is removed), and the items after it did not run.
+Exit 0 means that every item wrote its 3MF and its configured outputs. Exit 1 has two causes:
+
+- An item failed: it has no 3MF (an old one is removed), and the items after it did not run.
+- A TechDraw PDF, screenshot, BOM CSV or G-code file was not written: all items ran, and the log lists each
+  missing file after `configured output(s) not produced`.
 
 Every command in this loop checks the config against the schema first. If the check fails, the command logs
 `Config schema error: ...` lines, does not start FreeCAD, and exits 1. It does not change output files from an
@@ -496,6 +504,7 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 |---------|-----|
 | `body 'Cub' not found in '<file>'`, followed by `available bodies in '<file>': Cube (Body), Sphere (Body001)` | Use a name from the list. Each entry is `Label (Name)`. |
 | `body 'Origin' has no shape in '<file>'` | Name a body with a solid, not a helper object. |
+| `bom.spreadsheet_name 'Nope' not found (no Spreadsheet::Sheet with that Name or Label) in '<file>'` (also `bom.assembly`, `techdraw.pages`, `screenshots.bodies`) | Use the Name or Label of an object of that type. The export writes the other outputs and exits 1. |
 | `source file does not exist: <file>` | Correct `source`. It is relative to the project root. |
 | `template file does not exist: <file> (also not in .freecad_tools/)` | Correct `template`. It is relative to the project root. Without `template`, the 3MF has no slicer settings. |
 | `cannot open '<file>': the file is corrupt or not a readable FCStd file (not a complete zip archive)` | Restore the file from git, or ask the operator for a good copy. Do not repair it. |
@@ -521,7 +530,7 @@ bodies" list when a Label could also be a Name.
    `missing` entry.
 3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
 4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
-   change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`.
+   change the exit code: `Screenshot may be blank/near-uniform: ...`.
 5. Run again with `-v` to see how each name resolved.
 
 ### Config, output root and schema

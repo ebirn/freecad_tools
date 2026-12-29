@@ -1983,6 +1983,14 @@ also removes a 3MF file of that item from an earlier run. The log then lists the
 **Solution**: use the Name or the Label from the list of available bodies. The export matches the Name first,
 then the Label. In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
 
+### "bom.spreadsheet_name ... not found" error
+
+A name in `bom.spreadsheet_name`, `bom.assembly`, `techdraw.pages` or `screenshots.bodies` does not exist in the
+source document. The export and `--dry-run` log the same error, for example
+`Export item 'X': bom.spreadsheet_name 'Y' not found (...) in '<file>'`. The export does not write that output
+(see ["configured output(s) not produced"](#configured-outputs-not-produced)). It still writes the 3MF and the
+other outputs of the item. With `bom.source: auto`, a wrong name is an error only if no source gives rows.
+
 ### "3MF file not created"
 
 Check the export log:
@@ -1999,14 +2007,14 @@ cat fc_export.log
 
 ### "configured output(s) not produced"
 
-A configured TechDraw PDF, BOM CSV or slicer G-code file was not written. The export of the other items
+A configured TechDraw PDF, screenshot, BOM CSV or slicer G-code file was not written. The export of the other items
 continues, then the run prints "Export Failed", lists each missing output as `<item>: <output> <path>` and
-exits non-zero. A TechDraw PDF or BOM CSV of that item from an earlier run is removed. The errors above the
+exits non-zero. A TechDraw PDF, screenshot or BOM CSV of that item from an earlier run is removed. The errors above the
 list give the cause, for example `GUI export produced no result file. Exit code: -6` (the FreeCAD GUI process
 crashed). If one TechDraw page fails, no PDF is written. In `--gui-session run`, the message "no result from
 the shared GUI session" means that the shared GUI session ended before it got to that item; run with
 `--gui-session item` to isolate the item that ends it. A `techdraw.format` other than `pdf` also fails the
-item. Screenshot failures stay warnings and do not change the exit code.
+item.
 
 ### STL files too large
 

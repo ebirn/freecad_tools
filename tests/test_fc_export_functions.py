@@ -19,6 +19,7 @@ This module tests:
 import json
 import logging
 import os
+import runpy
 import sys
 import zipfile
 from pathlib import Path
@@ -3036,11 +3037,51 @@ class TestMissingOutputsFailRun:
         assert len(fc_export.missing_outputs) == 1
         assert fc_export.missing_outputs[0].startswith("demo: TechDraw PDF")
 
-    def test_failed_screenshots_stay_non_fatal(self, tmp_path):
-        item = {"name": "demo", "source": "x.FCStd", "screenshots": {"enabled": True}}
-        with patch("fc_export.run_screenshot_generation", return_value=(False, {"success": False, "error": "x"})):
-            fc_export.run_gui_tasks_for_item(MagicMock(), item, "demo", "x.FCStd", str(tmp_path), [])
+    def _screenshots(self, tmp_path, result, written=(), extra=None):
+        """Run the item-mode GUI tasks with a screenshot step that writes the named files."""
+        cfg = {"enabled": True, "output_dir": str(tmp_path), "views": ["front", "top"], **(extra or {})}
+        item = {"name": "demo", "source": "x.FCStd", "screenshots": cfg}
+
+        def fake_generation(*_args):
+            for name in written:
+                (tmp_path / name).write_text("new image", encoding="utf-8")
+            return result.get("success", False), result
+
+        with (
+            patch("fc_export.run_screenshot_generation", side_effect=fake_generation),
+            patch("fc_export.logger.error") as mock_error,
+        ):
+            doc = _StubDoc([_StubObj("Body", "My Body")])
+            fc_export.run_gui_tasks_for_item(doc, item, "demo", "x.FCStd", str(tmp_path), ["Body"])
+        return _error_text(mock_error)
+
+    def test_written_screenshots_pass(self, tmp_path):
+        assert self._screenshots(tmp_path, {"success": True}, ["My_Body_front.png", "My_Body_top.png"]) == ""
         assert fc_export.missing_outputs == []
+
+    def test_failed_screenshots_are_recorded_and_stale_images_removed(self, tmp_path):
+        """A failed screenshot fails the run like the other configured outputs (#109)."""
+        (tmp_path / "My_Body_top.png").write_text("from an earlier run", encoding="utf-8")
+        text = self._screenshots(tmp_path, {"success": False, "error": "GUI crashed"})
+        assert fc_export.missing_outputs == [
+            f"demo: screenshot {tmp_path / 'My_Body_front.png'}",
+            f"demo: screenshot {tmp_path / 'My_Body_top.png'}",
+        ]
+        assert "Export item 'demo': screenshot" in text and "GUI crashed" in text
+        assert not (tmp_path / "My_Body_top.png").exists()
+
+    def test_reported_success_without_a_new_file_is_recorded(self, tmp_path):
+        (tmp_path / "My_Body_top.png").write_text("from an earlier run", encoding="utf-8")
+        os.utime(tmp_path / "My_Body_top.png", (1, 1))
+        self._screenshots(tmp_path, {"success": True}, ["My_Body_front.png"])
+        assert fc_export.missing_outputs == [f"demo: screenshot {tmp_path / 'My_Body_top.png'}"]
+        assert (tmp_path / "My_Body_front.png").exists()
+
+    def test_skipped_screenshots_keep_earlier_images(self, tmp_path):
+        (tmp_path / "My_Body_top.png").write_text("from an earlier run", encoding="utf-8")
+        self._screenshots(tmp_path, {"success": True, "skipped": True})
+        assert fc_export.missing_outputs == []
+        assert (tmp_path / "My_Body_top.png").exists()
 
     def test_bom_write_failure_is_recorded(self, tmp_path):
         item = {"name": "demo", "source": "x.FCStd", "bom": {"output": str(tmp_path / "b.csv")}}
@@ -3144,7 +3185,11 @@ class TestMissingOutputsFailRun:
 
     def _shared_jobs(self, tmp_path):
         return [
-            {"name": "shots", "screenshots": {"enabled": True, "bodies": ["Body"]}},
+            {
+                "name": "shots",
+                "bodies": ["Body"],
+                "screenshots": {"enabled": True, "output_dir": str(tmp_path), "composite": False},
+            },
             {"name": "drawing", "techdraw": {"output_dir": str(tmp_path / "docs")}},
         ]
 
@@ -3160,7 +3205,7 @@ class TestMissingOutputsFailRun:
         mock_exit.assert_called_once_with(1)
         assert "Export item 'drawing': TechDraw PDF" in text
         assert "drawing: TechDraw PDF" in text  # run summary
-        assert "shots" not in text  # screenshots stay non-fatal
+        assert "Export item 'shots': screenshot" in text and "Cannot access GUI view" in text
 
     def test_run_mode_without_result_file_exits_non_zero(self, tmp_path):
         mock_exit, text = self._run_main(
@@ -3208,22 +3253,31 @@ class TestMissingOutputsFailRun:
         mock_merge.assert_not_called()
         assert not stale.exists()
 
-    def test_run_mode_all_outputs_produced_exits_zero(self, tmp_path):
+    @pytest.mark.parametrize("image_written", [True, False])
+    def test_run_mode_exits_zero_only_if_all_outputs_are_written(self, tmp_path, image_written):
         shared = {
             "shots": {"screenshots": {"success": True, "images": []}},
             "drawing": {"techdraw": {"success": True, "pages": [{"name": "P", "pdf_path": "/x/P.pdf"}]}},
         }
+
+        def fake_session(*_args):
+            if image_written:
+                (tmp_path / "Good_isometric.png").write_text("new image", encoding="utf-8")
+            return shared
+
+        docs = [_StubDoc([_StubObj("Body", "Good")]) for _ in range(2)]
         mock_exit, text = self._run_main(
             tmp_path,
             self._shared_jobs(tmp_path),
             session_mode="run",
             **{
-                "fc_export.run_gui_tasks_shared_session": {"return_value": shared},
+                "fc_export.FreeCAD.open": {"side_effect": docs},
+                "fc_export.run_gui_tasks_shared_session": {"side_effect": fake_session},
                 "fc_export.merge_techdraw_pdfs": {"return_value": True},
             },
         )
-        mock_exit.assert_called_once_with(0)
-        assert text == ""
+        mock_exit.assert_called_once_with(0 if image_written else 1)
+        assert ("shots: screenshot" in text) != image_written
 
     def test_shared_session_error_is_logged(self, tmp_path):
         def fake_run(cmd, **kwargs):
@@ -3316,3 +3370,169 @@ class TestMissingOutputsFailRun:
         assert heading in headings
         other = "Export Failed" if pdf_ok else "Export Completed Successfully"
         assert other not in headings
+
+
+class TestWrongNamesFailExport:
+    """A wrong bom, techdraw or screenshots name fails the real export with the message of the dry run (#93)."""
+
+    SHEET = {"bom": {"source": "spreadsheet", "spreadsheet_name": "Nope"}}
+    ASSEMBLY = {"bom": {"source": "assembly", "assembly": "Nope"}}
+    PAGE = {"techdraw_source": "config", "techdraw": {"pages": ["Page", "Nope"]}}
+    SHOT = {
+        "screenshot_source": "config",
+        "screenshots": {"enabled": True, "bodies": ["Good", "Nope"], "views": ["front"], "composite": False},
+    }
+
+    def _item(self, tmp_path, name, extra):
+        item = {
+            "name": name,
+            "bodies": ["Good"],
+            "output": str(tmp_path / f"{name}.3mf"),
+            **json.loads(json.dumps(extra)),
+        }
+        if "bom" in item:
+            item["bom"]["output"] = str(tmp_path / f"{name}.csv")
+        for section in ("techdraw", "screenshots"):
+            if section in item:
+                item[section]["output_dir"] = str(tmp_path)
+        return item
+
+    def _doc(self, tmp_path):
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("Page", type_id="TechDraw::DrawPage"),
+            _StubObj("BOM", type_id="Spreadsheet::Sheet"),
+        ]
+        return _StubDoc(objects, str(tmp_path / "example.FCStd"))
+
+    def _export(self, tmp_path, items, mode="item", **patches):
+        docs = [self._doc(tmp_path) for _ in items]
+        return TestMissingOutputsFailRun()._run_main(
+            tmp_path, items, session_mode=mode, **{"fc_export.FreeCAD.open": {"side_effect": docs}, **patches}
+        )
+
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    @pytest.mark.parametrize(
+        "extra, stale, message",
+        [
+            (SHEET, "one.csv", "bom.spreadsheet_name 'Nope' not found"),
+            (ASSEMBLY, "one.csv", "bom.assembly 'Nope' not found"),
+            (PAGE, "one.pdf", "techdraw.pages 'Nope' not found"),
+            (SHOT, "Good_front.png", "screenshots.bodies 'Nope' not found"),
+        ],
+    )
+    def test_wrong_name_fails_like_the_dry_run(self, tmp_path, mode, extra, stale, message):
+        (tmp_path / stale).write_text("from an earlier run", encoding="utf-8")
+        item = self._item(tmp_path, "one", extra)
+        good = self._item(tmp_path, "two", {"bom": {"source": "parts"}})
+
+        mock_gui = MagicMock(return_value={})
+        mock_exit, text = self._export(
+            tmp_path,
+            [item, good],
+            mode,
+            **{
+                "fc_export.extract_bom_from_parts": {"return_value": [{"label": "A", "quantity": 1}]},
+                "fc_export._find_freecad_gui_binary": {"new": mock_gui},
+            },
+        )
+
+        mock_exit.assert_called_once_with(1)
+        source = str(tmp_path / "example.FCStd")
+        line = next(line for line in text.splitlines() if message in line)
+        assert line.startswith("Export item 'one': ") and line.endswith(f" in '{source}'")
+        assert not (tmp_path / stale).exists()
+        mock_gui.assert_not_called()  # no GUI work for the output with the wrong name
+        assert (tmp_path / "two.csv").exists()  # the later item is still exported
+
+        _, dry_error = TestDryRunChecksNames()._run_dry([item], [self._doc(tmp_path)])
+        assert line in _error_text(dry_error).splitlines()
+
+    def test_only_the_bom_with_the_wrong_name_is_missing(self, tmp_path):
+        item = self._item(tmp_path, "one", {})
+        item["bom"] = [
+            {"source": "spreadsheet", "spreadsheet_name": "Nope", "output": str(tmp_path / "bad.csv")},
+            {"source": "parts", "output": str(tmp_path / "good.csv")},
+        ]
+        mock_exit, _ = self._export(
+            tmp_path, [item], **{"fc_export.extract_bom_from_parts": {"return_value": [{"label": "A", "quantity": 1}]}}
+        )
+        mock_exit.assert_called_once_with(1)
+        assert not (tmp_path / "bad.csv").exists() and (tmp_path / "good.csv").exists()
+
+    @pytest.mark.parametrize("key", ["assembly", "spreadsheet_name"])
+    @pytest.mark.parametrize("rows, code", [([{"label": "A", "quantity": 1}], 0), ([], 1)])
+    def test_auto_bom_fails_only_if_no_source_gives_rows(self, tmp_path, key, rows, code):
+        item = self._item(tmp_path, "one", {"bom": {"source": "auto", key: "Nope"}})
+        with patch("fc_export.extract_bom_from_parts", return_value=rows):
+            mock_exit, _ = TestDryRunChecksNames()._run_dry(
+                [{**item, "source": self._source(tmp_path)}], [self._doc(tmp_path)]
+            )
+            mock_exit.assert_called_once_with(code)
+        mock_exit, text = self._export(tmp_path, [item], **{"fc_export.extract_bom_from_parts": {"return_value": rows}})
+        mock_exit.assert_called_once_with(code)
+        assert (f"bom.{key} 'Nope' not found" in text) == bool(code)
+        assert (tmp_path / "one.csv").exists() != bool(code)
+
+    def _source(self, tmp_path):
+        _write_stub_fcstd(tmp_path / "example.FCStd")
+        return str(tmp_path / "example.FCStd")
+
+    def test_screenshots_only_run_ignores_bom_and_techdraw_names(self, tmp_path):
+        """The run writes no BOM and no PDF, so their names do not fail it and their files stay."""
+        (tmp_path / "one.csv").write_text("from an earlier run", encoding="utf-8")
+        item = self._item(tmp_path, "one", {**self.SHEET, **self.PAGE})
+        result = fc_export.drop_outputs_with_wrong_names(
+            self._doc(tmp_path), {**item, "source": "x"}, str(tmp_path), [], screenshots_only=True
+        )
+        assert result["bom"] == item["bom"] and fc_export.missing_outputs == []
+        assert (tmp_path / "one.csv").exists()
+
+    def test_disabled_screenshots_are_not_checked(self, tmp_path):
+        item = self._item(tmp_path, "one", self.SHOT)
+        item["screenshots"]["enabled"] = False
+        assert fc_export.output_name_problems(self._doc(tmp_path), item) == []
+
+
+class TestGuiBatchScripts:
+    """The scripts of both batched GUI paths, run with fake FreeCAD modules."""
+
+    @pytest.mark.parametrize("script", ["gui_batch_run.py", "gui_batch_export.py"])
+    @pytest.mark.parametrize("composite", [True, False])
+    def test_takes_the_3d_view_behind_an_active_techdraw_page(self, tmp_path, script, composite):
+        """With a TechDraw page in the document, the active view has no saveImage (#109)."""
+        tip, body, other = _StubObj("Pad"), _StubObj("Body"), _StubObj("Other")
+        body.Tip = tip
+        for obj in (tip, body, other):
+            obj.ViewObject = MagicMock(Visibility=False)
+        doc = _StubDoc([tip, body, other])
+        visible = []
+
+        view = MagicMock()
+        view.saveImage.side_effect = lambda path, *_args: (
+            visible.append([obj.Name for obj in doc.Objects if obj.ViewObject.Visibility]),
+            Path(path).write_text("image", encoding="utf-8"),
+        )
+        gui_doc = MagicMock(spec=["activeView", "mdiViewsOfType"])
+        gui_doc.activeView.return_value = object()  # the TechDraw page view
+        gui_doc.mdiViewsOfType.side_effect = lambda name: [view] if name == "Gui::View3DInventor" else []
+        modules = {"FreeCAD": MagicMock(), "FreeCADGui": MagicMock(), "TechDrawGui": MagicMock()}
+        modules["FreeCAD"].open.return_value = doc
+        modules["FreeCADGui"].getDocument.return_value = gui_doc
+
+        shots = {"enabled": True, "output_dir": str(tmp_path), "bodies": ["Body"], "composite": composite}
+        job = {"name": "demo", "source": "x.FCStd", "run_screenshots": True, "screenshots": shots}
+        config = {**job, "jobs": [job], "result_file": str(tmp_path / "result.json")}
+        (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+        with (
+            patch.dict(sys.modules, modules),
+            patch.object(sys, "argv", [script, str(tmp_path / "config.json")]),
+            patch.object(sys, "exit"),
+        ):
+            runpy.run_path(str(_tools_dir / script))
+
+        result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+        assert result["success"] is True, result
+        assert (tmp_path / "Body_isometric.png").exists()
+        assert visible == [["Pad", "Body"]]

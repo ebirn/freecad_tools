@@ -711,7 +711,7 @@ class TestOutputRootEndToEnd:
         techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
         shots = (
             f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
-            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
+            "     screenshots: {enabled: true, output_dir: docs/images, resolution: [400, 300]}}\n"
         )
         drawing = (
             f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
@@ -720,20 +720,21 @@ class TestOutputRootEndToEnd:
         pages_pattern = os.path.join(tempfile.gettempdir(), "gui_pages_Drawing_*")
         pages_before = set(glob.glob(pages_pattern))
 
-        item_files = self._run_export(tmp_path / "item", "export:\n" + shots + drawing, "--output-root", "generated")
-        assert item_files == [
-            "generated/docs/Drawing.pdf",
-            "generated/docs/images/Sphere_isometric.png",
-            "generated/prints/Drawing.3mf",
-            "generated/prints/Shots.3mf",
-        ]
-
-        # Run mode without the screenshot item: in run mode a screenshot job fails with "Cannot access GUI
-        # view" and can end the shared GUI session before the TechDraw job (also on main)
-        run_files = self._run_export(
-            tmp_path / "run", "export:\n" + drawing, "--output-root", "generated", "--gui-session", "run"
-        )
-        assert run_files == ["generated/docs/Drawing.pdf", "generated/prints/Drawing.3mf"]
+        for mode in ("item", "run"):
+            files = self._run_export(
+                tmp_path / mode, "export:\n" + shots + drawing, "--output-root", "generated", "--gui-session", mode
+            )
+            assert files == [
+                "generated/docs/Drawing.pdf",
+                "generated/docs/images/Sphere_isometric.png",
+                "generated/prints/Drawing.3mf",
+                "generated/prints/Shots.3mf",
+            ], mode
+            # The left part of the sphere is outside the navigation cube; an empty image is near white there (#109)
+            image = pytest.importorskip("PIL.Image").open(
+                tmp_path / mode / "generated" / "docs" / "images" / "Sphere_isometric.png"
+            )
+            assert max(image.convert("RGB").getpixel((140, 180))) < 220, mode
         assert set(glob.glob(pages_pattern)) == pages_before
 
     @skip_if_no_freecad
@@ -754,6 +755,43 @@ class TestOutputRootEndToEnd:
         assert result.returncode != 0, output[-2000:]
         assert (project / "prints" / "Good.3mf").exists()
         assert "BadBom: BOM CSV" in output
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize(
+        "section, stale, message",
+        [
+            ("bom: {source: spreadsheet, spreadsheet_name: Nope}", "docs/Bad_bom.csv", "bom.spreadsheet_name 'Nope'"),
+            ("bom: {source: assembly, assembly: Nope}", "docs/Bad_bom.csv", "bom.assembly 'Nope'"),
+            ("techdraw_source: config, techdraw: {pages: [Nope]}", "docs/Bad.pdf", "techdraw.pages 'Nope'"),
+            (
+                "screenshot_source: config, screenshots: {enabled: true, bodies: [Nope]}",
+                "prints/images/Nope_isometric.png",
+                "screenshots.bodies 'Nope'",
+            ),
+        ],
+    )
+    def test_wrong_name_fails_export_like_dry_run(self, tmp_path, example_fcstd_file, section, stale, message):
+        """A wrong output name fails the run with the dry-run message; later items still export (#93)."""
+        config = (
+            "export:\n"
+            f"  - {{name: Bad, source: {example_fcstd_file}, body_source: config, bodies: [Body], {section}}}\n"
+            f"  - {{name: Good, source: {example_fcstd_file}, body_source: config, bodies: [Body]}}\n"
+        )
+        (tmp_path / stale).parent.mkdir(parents=True)
+        (tmp_path / stale).write_text("from an earlier run", encoding="utf-8")
+
+        def error_line(*args):
+            result = self._run_export_process(tmp_path, config, *args)
+            output = result.stdout + result.stderr
+            assert result.returncode == 1, output[-2000:]
+            prefix = f"Export item 'Bad': {message} not found"
+            return next(line for line in output.splitlines() if prefix in line)
+
+        dry_run_line = error_line("--dry-run")
+        assert (tmp_path / stale).exists()
+        assert error_line() == dry_run_line
+        assert not (tmp_path / stale).exists()
+        assert (tmp_path / "prints" / "Good.3mf").exists()
 
     @skip_if_no_freecad
     @pytest.mark.parametrize("mode", ["item", "run"])
@@ -821,25 +859,48 @@ class TestOutputRootEndToEnd:
         assert metadata["GitBranch"] == "main"
 
     @skip_if_no_freecad
-    def test_run_mode_lost_techdraw_fails_run_and_names_item(self, tmp_path, example_fcstd_file):
-        """In run mode a screenshot job can end the shared GUI session; the lost TechDraw PDF fails the run (#51)."""
+    def test_run_mode_survives_two_techdraw_items_of_one_document(self, tmp_path, example_fcstd_file):
+        """Closing a document with a TechDraw page made the next page export crash the shared session (#109)."""
         if not fc_export._find_freecad_gui_binary():
             pytest.skip("FreeCAD GUI binary not found")
-        techdraw_fcstd = example_fcstd_file.parent / "example_techdraw.FCStd"
+        config = "export:\n" + "".join(
+            f"  - {{name: {name}, source: {example_fcstd_file}, bodies: [{body}], techdraw_source: all,\n"
+            "     techdraw: {output_dir: docs}, screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: images}}\n"
+            for name, body in (("One", "Body"), ("Two", "Body001"))
+        )
+        files = self._run_export(tmp_path / "run", config, "--gui-session", "run", "--gui-only")
+        assert files == ["docs/One.pdf", "docs/Two.pdf", "images/Cube_isometric.png", "images/Sphere_isometric.png"]
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    @pytest.mark.parametrize("scope", [None, "--gui-only", "--screenshots-only"])
+    def test_missing_screenshot_fails_run(self, tmp_path, example_fcstd_file, mode, scope):
+        """A GUI process that writes no image fails the run; an image of an earlier run is removed (#109)."""
+        fake_gui = tmp_path / "fake_freecad_gui"
+        fake_gui.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_gui.chmod(0o755)
         config = (
             "export:\n"
             f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Body001], screenshot_source: export,\n"
-            "     screenshots: {enabled: true, output_dir: docs/images}}\n"
-            f"  - {{name: Drawing, source: {techdraw_fcstd}, bodies: [Body], techdraw_source: all,\n"
-            "     techdraw: {pages: []}}\n"
+            "     screenshots: {enabled: true, output_dir: images}}\n"
         )
-        result = self._run_export_process(tmp_path / "run", config, "--gui-session", "run")
+        project = tmp_path / "project"
+        stale = project / "images" / "Sphere_isometric.png"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("from an earlier run", encoding="utf-8")
+        result = self._run_export_process(
+            project,
+            config,
+            "--gui-session",
+            mode,
+            *([scope] if scope else []),
+            env_extra={"FREECAD_GUI_BINARY": str(fake_gui)},
+        )
         output = result.stdout + result.stderr
-        if (tmp_path / "run" / "docs" / "Drawing.pdf").exists():
-            assert result.returncode == 0, output[-2000:]
-            pytest.skip("The shared GUI session did not end early on this machine")
-        assert result.returncode != 0, output[-2000:]
-        assert "Drawing: TechDraw PDF" in output
+        assert result.returncode == 1, output[-2000:]
+        assert "Export item 'Shots': screenshot" in output and "was not produced" in output
+        assert not stale.exists()
 
 
 class TestMissingBodyIntegration:

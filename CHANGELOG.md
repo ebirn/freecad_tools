@@ -21,6 +21,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   quotes). Before, the export wrote the 3MF with the part unmoved and exited 0 (#86).
 - The schema accepts an empty value for optional keys, for example `rotation:` or `documents:`. Before,
   `--dry-run` rejected some of them, but the export accepted them (#86).
+- A wrong name in `bom.spreadsheet_name`, `bom.assembly`, `techdraw.pages` or `screenshots.bodies` fails the
+  export with the error of `--dry-run`, and that output is not written. The other items are still exported.
+  Before, the export wrote an empty BOM CSV, or a PDF without the page, and exited 0 (#93).
+- `--dry-run` accepts a wrong `bom.assembly` with `bom.source: auto` if another source gives rows, as the export
+  does. Before, it failed (#93).
+- A configured screenshot that is not written fails the run, like a TechDraw PDF or a BOM CSV. An image of that
+  item from an earlier run is removed. Before, the export logged a warning and exited 0 (#109).
+
+### Fixed
+
+- `screenshots.bodies` selects the bodies in the screenshot. Before, `--gui-session item` ignored the list and
+  rendered the export bodies (#93).
+- `screenshots.enabled: false` disables the screenshots in every mode. Before, `--gui-session run` and items with
+  `techdraw` rendered them (#93).
+- `--gui-session run` writes the screenshots of a document with a TechDraw page. Before, they failed with
+  `Cannot access GUI view` (#109).
+- Screenshots in `--gui-session run` show PartDesign bodies. Before, the image was empty (#109).
+- `--gui-session run` exports the TechDraw pages of several items from one document. Before, FreeCAD could crash
+  at the second item, and the outputs of all items in the session were lost (#109).
 
 ## [v0.8.2] - 2026-12-29
 

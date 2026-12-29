@@ -227,6 +227,23 @@ def record_missing_output(export_name, kind, path, reason):
     remove_stale_output(path)
 
 
+def file_times(paths):
+    """Return {path: modification time, or None if the file does not exist}."""
+    return {path: os.stat(path).st_mtime_ns if os.path.exists(path) else None for path in paths}
+
+
+def record_missing_screenshots(export_name, times_before, result):
+    """Record each configured image that the GUI step did not write; times_before is file_times() before that step."""
+    if result.get("skipped") and result.get("success"):
+        return
+    times = file_times(times_before)
+    missing = [path for path in times if times[path] is None or times[path] == times_before[path]]
+    if missing or not (times or result.get("success")):
+        reason = result.get("error") or "the FreeCAD GUI process did not write the file"
+        for path in missing or [None]:
+            record_missing_output(export_name, "screenshot", path, reason)
+
+
 def _format_bytes(num_bytes: int) -> str:
     """Format bytes as human-readable string."""
     for unit in ["B", "KB", "MB", "GB"]:
@@ -289,17 +306,22 @@ def should_run_techdraw(techdraw_config, screenshots_only=False):
     return bool(techdraw_config) and not screenshots_only
 
 
+def screenshots_enabled(export_item):
+    """Return True unless the item has no screenshots section or disables it with enabled: false."""
+    cfg = export_item.get("screenshots")
+    return bool(cfg) and not (isinstance(cfg, dict) and cfg.get("enabled") is False)
+
+
 def has_gui_tasks(export_item):
     """Return True when an export item has screenshot or TechDraw work configured."""
-    return bool(export_item.get("screenshots") or export_item.get("techdraw"))
+    return bool(screenshots_enabled(export_item) or export_item.get("techdraw"))
 
 
 def build_gui_task_summary(export_item, screenshots_only=False):
     """Build a concise summary of GUI tasks for logging/reporting."""
-    screenshot_cfg = export_item.get("screenshots")
     techdraw_cfg = export_item.get("techdraw")
     return {
-        "screenshots": bool(screenshot_cfg),
+        "screenshots": screenshots_enabled(export_item),
         "techdraw": should_run_techdraw(techdraw_cfg, screenshots_only=screenshots_only),
     }
 
@@ -330,6 +352,22 @@ def resolve_screenshot_bodies(item, resolved_bodies):
     if source == SCREENSHOT_SOURCE_EXPORT:
         return body_specs_to_identifiers(resolved_bodies)
     return (item.get("screenshots") or {}).get("bodies", [])
+
+
+def screenshot_paths(doc, item, project_root, resolved_bodies):
+    """Return the image paths of an item, named like body_screenshot.py and the gui_batch scripts name them."""
+    cfg = item.get("screenshots")
+    cfg = cfg if isinstance(cfg, dict) else {}
+    names = []
+    for body_id in resolve_screenshot_bodies(item, resolved_bodies):
+        # shortcut: a body that is gone has no Label; its old image is found only if the config used the Label
+        label = resolve_object_identifier(doc, body_id)[2] or body_id
+        names.append("".join(c if c.isalnum() or c in "-_" else "_" for c in label))
+    if names and cfg.get("composite", True):
+        names = ["_and_".join(names)]
+    output_dir = os.path.join(project_root, cfg.get("output_dir") or "prints/images")
+    views = cfg.get("views") or ["isometric"]
+    return [os.path.join(output_dir, f"{name}_{view}.{cfg.get('format', 'png')}") for name in names for view in views]
 
 
 def resolve_techdraw_pages(item):
@@ -784,6 +822,32 @@ def summarize_run_stats(run_stats):
     )
 
 
+def extract_bom_rows(doc, bom_config):
+    """Return the BOM rows of the configured source; 'auto' takes the first source that gives rows."""
+    source = bom_config.get("source", "auto")
+    fields = bom_config.get("fields", [])
+    bom_data = []
+    if source in ("auto", "assembly"):
+        logger.debug("Attempting to extract BOM from Assembly")
+        bom_data = extract_bom_from_assembly(doc, custom_fields=fields, assembly_name=bom_config.get("assembly"))
+        if bom_data:
+            log_success(f"Extracted BOM from Assembly ({len(bom_data)} items)")
+
+    if not bom_data and source in ("auto", "spreadsheet"):
+        spreadsheet_name = bom_config.get("spreadsheet_name", "BOM")
+        logger.debug(f"Attempting to extract BOM from Spreadsheet '{spreadsheet_name}'")
+        bom_data = extract_bom_from_spreadsheet(doc, spreadsheet_name=spreadsheet_name, custom_fields=fields)
+        if bom_data:
+            log_success(f"Extracted BOM from Spreadsheet ({len(bom_data)} items)")
+
+    if not bom_data and source in ("auto", "parts"):
+        logger.debug("Attempting to extract BOM from Parts")
+        bom_data = extract_bom_from_parts(doc, custom_fields=fields)
+        if bom_data:
+            log_success(f"Extracted BOM from Parts ({len(bom_data)} items)")
+    return bom_data
+
+
 def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, resolved_bodies, screenshots_only=False):
     """Run GUI-dependent tasks for one export item and return task results."""
     results = {
@@ -794,6 +858,9 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
 
     task_plan = plan_gui_tasks(item, screenshots_only=screenshots_only)
     logger.debug(f"GUI task plan: {task_plan}")
+    run_screenshots = task_plan["run_screenshots"]
+    if run_screenshots:
+        image_times = file_times(screenshot_paths(doc, item, project_root, resolved_bodies))
 
     if task_plan["run_screenshots"] and task_plan["run_techdraw"]:
         batched_results = run_gui_tasks_batched(doc, item, export_name, source_path, project_root, resolved_bodies)
@@ -835,9 +902,9 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
                 warn_on_near_uniform_images(images)
             elif screenshot_result.get("skipped"):
                 logger.debug("Screenshots skipped (not enabled)")
-        else:
-            error = screenshot_result.get("error", "Unknown error")
-            log_warning_msg(f"Screenshot generation failed (non-fatal): {error}")
+
+    if run_screenshots:
+        record_missing_screenshots(export_name, image_times, results["screenshot"].get("result") or {})
 
     techdraw_config = item.get("techdraw")
     if task_plan["run_techdraw"]:
@@ -868,40 +935,16 @@ def run_gui_tasks_for_item(doc, item, export_name, source_path, project_root, re
     bom_config = item.get("bom")
     # BOM extraction needs no GUI: write it for every item with bom, except in screenshots-only mode
     if bom_config and not screenshots_only:
-        bom_configs = [bom_config] if isinstance(bom_config, dict) else bom_config
-
-        for i, single_bom_config in enumerate(bom_configs):
+        for i, single_bom_config in enumerate(bom_configs(item)):
             log_action(f"Processing BOM generation #{i}")
-            bom_source = single_bom_config.get("source", "auto")
             bom_output = single_bom_config.get("output", f"docs/{export_name}_bom.csv")
             bom_fields = single_bom_config.get("fields", [])
-            bom_assembly = single_bom_config.get("assembly")
 
             try:
                 if not os.path.isabs(bom_output):
                     bom_output = os.path.join(project_root, bom_output)
 
-                bom_data = []
-                if bom_source in ("auto", "assembly"):
-                    logger.debug("Attempting to extract BOM from Assembly")
-                    bom_data = extract_bom_from_assembly(doc, custom_fields=bom_fields, assembly_name=bom_assembly)
-                    if bom_data:
-                        log_success(f"Extracted BOM from Assembly ({len(bom_data)} items)")
-
-                if not bom_data and bom_source in ("auto", "spreadsheet"):
-                    spreadsheet_name = single_bom_config.get("spreadsheet_name", "BOM")
-                    logger.debug(f"Attempting to extract BOM from Spreadsheet '{spreadsheet_name}'")
-                    bom_data = extract_bom_from_spreadsheet(
-                        doc, spreadsheet_name=spreadsheet_name, custom_fields=bom_fields
-                    )
-                    if bom_data:
-                        log_success(f"Extracted BOM from Spreadsheet ({len(bom_data)} items)")
-
-                if not bom_data and bom_source in ("auto", "parts"):
-                    logger.debug("Attempting to extract BOM from Parts")
-                    bom_data = extract_bom_from_parts(doc, custom_fields=bom_fields)
-                    if bom_data:
-                        log_success(f"Extracted BOM from Parts ({len(bom_data)} items)")
+                bom_data = extract_bom_rows(doc, single_bom_config)
 
                 os.makedirs(os.path.dirname(bom_output) or ".", exist_ok=True)
 
@@ -1072,7 +1115,7 @@ def build_shared_gui_job(item, export_name, source, project_root, resolved_bodie
     screenshots_cfg = item.get("screenshots")
 
     techdraw_enabled = should_run_techdraw(techdraw_cfg, screenshots_only=screenshots_only)
-    screenshot_enabled = bool(screenshots_cfg)
+    screenshot_enabled = screenshots_enabled(item)
 
     screenshot_output_dir = None
     if screenshot_enabled:
@@ -2250,6 +2293,77 @@ def add_document_bodies(doc, item, source_bodies):
     return specs, problems, added
 
 
+def bom_configs(item):
+    """Return the BOM mappings of an item: bom is one mapping or a list of mappings."""
+    bom_config = item.get("bom") or []
+    return [bom_config] if isinstance(bom_config, dict) else bom_config
+
+
+def output_name_problems(doc, item):
+    """Return (section, bom index or None, problem) for each wrong name in screenshots, techdraw and bom."""
+    problems = []
+    if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG and screenshots_enabled(item):
+        shots = item["screenshots"].get("bodies", [])
+        problems += [("screenshots", None, f"screenshots.bodies {p}") for p in find_unresolved_names(doc, shots)]
+    pages = find_missing_typed(doc, resolve_techdraw_pages(item), "TechDraw::DrawPage")
+    problems += [("techdraw", None, f"techdraw.pages {p}") for p in pages]
+    for i, bom in enumerate(bom_configs(item)):
+        auto = bom.get("source", "auto") == "auto"
+        missing = []
+        if bom.get("assembly"):
+            missing += [f"bom.assembly {p}" for p in find_missing_bom_assembly(doc, bom["assembly"])]
+        if bom.get("source") == "spreadsheet" or (auto and bom.get("spreadsheet_name")):
+            sheet = bom.get("spreadsheet_name", "BOM")
+            missing += [f"bom.spreadsheet_name {p}" for p in find_missing_typed(doc, [sheet], "Spreadsheet::Sheet")]
+        # auto falls back to the next source, so a wrong name is an error only if no source gives rows
+        if missing and not (auto and extract_bom_rows(doc, bom)):
+            problems += [("bom", i, p) for p in missing]
+    return problems
+
+
+def name_problem_messages(doc, item, problems):
+    """Return the error lines for wrong names, the same in the export and in the dry run."""
+    prefix, source = f"Export item '{item.get('name', 'export')}'", item["source"]
+    messages = [f"{prefix}: {p} in '{source}'" for p in problems]
+    if messages:
+        available = ", ".join(list_available_bodies(doc)) or "(none)"
+        messages.append(f"{prefix}: available bodies in '{source}': {available}")
+    return messages
+
+
+def drop_outputs_with_wrong_names(doc, item, project_root, resolved_bodies, screenshots_only=False):
+    """Log and record each output with a wrong name; return the item without these outputs."""
+    problems = output_name_problems(doc, item)
+    if screenshots_only:
+        problems = [p for p in problems if p[0] == "screenshots"]
+    for message in name_problem_messages(doc, item, [p for _, _, p in problems]):
+        logger.error(message)
+
+    export_name = item.get("name", "export")
+    reasons = {}
+    for section, index, problem in problems:
+        reasons.setdefault((section, index), []).append(problem)
+    item = dict(item)
+    boms = bom_configs(item)
+    for (section, index), texts in reasons.items():
+        reason = "; ".join(texts)
+        if section == "bom":
+            path = os.path.join(project_root, boms[index].get("output") or f"docs/{export_name}_bom.csv")
+            record_missing_output(export_name, "BOM CSV", path, reason)
+            continue
+        if section == "techdraw":
+            output_dir = item["techdraw"].get("output_dir") or "docs"
+            path = os.path.join(project_root, output_dir, f"{export_name}.pdf")
+            record_missing_output(export_name, "TechDraw PDF", path, reason)
+        else:
+            for path in screenshot_paths(doc, item, project_root, resolved_bodies):
+                record_missing_output(export_name, "screenshot", path, reason)
+        del item[section]
+    if any(section == "bom" for section, _ in reasons):
+        item["bom"] = [bom for i, bom in enumerate(boms) if ("bom", i) not in reasons]
+    return item
+
+
 def check_item_names(item):
     """Open the item's source document and return a problem string for each configured name that is missing."""
     export_name = item.get("name", "export")
@@ -2264,24 +2378,8 @@ def check_item_names(item):
     try:
         bodies = body_specs_to_identifiers(item.get("bodies", []))
         problems = [f"body {p}" for p in find_unresolved_names(doc, bodies, need_shape=True)]
-        if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG:
-            shots = (item.get("screenshots") or {}).get("bodies", [])
-            problems += [f"screenshots.bodies {p}" for p in find_unresolved_names(doc, shots)]
-        pages = resolve_techdraw_pages(item)
-        problems += [f"techdraw.pages {p}" for p in find_missing_typed(doc, pages, "TechDraw::DrawPage")]
-        bom_config = item.get("bom") or []
-        for bom in [bom_config] if isinstance(bom_config, dict) else bom_config:
-            if bom.get("assembly"):
-                problems += [f"bom.assembly {p}" for p in find_missing_bom_assembly(doc, bom["assembly"])]
-            if bom.get("source") == "spreadsheet":
-                sheet = bom.get("spreadsheet_name", "BOM")
-                problems += [
-                    f"bom.spreadsheet_name {p}" for p in find_missing_typed(doc, [sheet], "Spreadsheet::Sheet")
-                ]
-        problems = [f"Export item '{export_name}': {p} in '{source}'" for p in problems]
-        if problems:
-            available = ", ".join(list_available_bodies(doc)) or "(none)"
-            problems.append(f"Export item '{export_name}': available bodies in '{source}': {available}")
+        problems += [p for _, _, p in output_name_problems(doc, item)]
+        problems = name_problem_messages(doc, item, problems)
         if item.get("_body_source") == BODY_SOURCE_PROPERTIES and (item.get("plate") or item.get("documents")):
             source_bodies = bodies_from_properties(doc)
         else:
@@ -3449,6 +3547,9 @@ def main():
                 log_action(f"Exporting {len(bodies)} bodies from properties (name: {export_name})")
 
             source_bodies = bodies  # GUI tasks and BOM use the source document only
+            item = drop_outputs_with_wrong_names(
+                doc, item, PROJECT_ROOT or os.getcwd(), source_bodies, screenshots_only=screenshots_only_mode
+            )
             document_copies = []
             if should_run_3mf_export(gui_only=gui_only_mode, screenshots_only=screenshots_only_mode):
                 if item.get("documents"):
@@ -3534,16 +3635,18 @@ def main():
 
             gui_start = time.time()
             if gui_session_mode == "run" and has_gui_tasks(item) and not item.get("bom"):
-                queued_gui_jobs.append(
-                    build_shared_gui_job(
-                        item,
-                        export_name,
-                        source,
-                        PROJECT_ROOT or os.getcwd(),
-                        source_bodies,
-                        screenshots_only=screenshots_only_mode,
-                    )
+                job = build_shared_gui_job(
+                    item,
+                    export_name,
+                    source,
+                    PROJECT_ROOT or os.getcwd(),
+                    source_bodies,
+                    screenshots_only=screenshots_only_mode,
                 )
+                if job["screenshots"]["enabled"]:
+                    images = screenshot_paths(doc, item, PROJECT_ROOT or os.getcwd(), source_bodies)
+                    job["screenshots"]["image_times"] = file_times(images)
+                queued_gui_jobs.append(job)
             else:
                 run_gui_tasks_for_item(
                     doc,
@@ -3576,12 +3679,16 @@ def main():
             name = job["name"]
             res = (shared_results or {}).get(name, {})
 
-            screenshot_res = res.get("screenshots", {})
-            if screenshot_res.get("success"):
-                warn_on_near_uniform_images(screenshot_res.get("images", []))
-            elif job.get("screenshots", {}).get("enabled"):
-                err = screenshot_res.get("error") or "unknown screenshot error"
-                log_warning_msg(f"Screenshot generation failed for {name}: {err}")
+            if shared_results is None:
+                no_result = "FreeCAD GUI binary not found; set FREECAD_GUI_BINARY"
+            else:
+                no_result = "no result from the shared GUI session for this item (the session ended early)"
+
+            if job["screenshots"]["enabled"]:
+                screenshot_res = res.get("screenshots") or {"error": no_result}
+                if screenshot_res.get("success"):
+                    warn_on_near_uniform_images(screenshot_res.get("images", []))
+                record_missing_screenshots(name, job["screenshots"]["image_times"], screenshot_res)
 
             td = res.get("techdraw", {})
             page_pdfs = [p.get("pdf_path") for p in td.get("pages", []) if p.get("pdf_path")]
@@ -3597,10 +3704,8 @@ def main():
                 if ok:
                     log_success(f"TechDraw PDF generated: {os.path.basename(final_pdf)}")
             if job["techdraw"].get("enabled") and not (ok and td.get("success")):
-                if shared_results is None:
-                    reason = "FreeCAD GUI binary not found; set FREECAD_GUI_BINARY"
-                elif not res:
-                    reason = "no result from the shared GUI session for this item (the session ended early)"
+                if not res:
+                    reason = no_result
                 elif not page_pdfs or not td.get("success"):
                     reason = f"TechDraw page export failed: {td.get('error') or td.get('pages')}"
                 else:

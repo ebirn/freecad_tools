@@ -142,7 +142,7 @@ def build_screenshot_config(export_item, screenshot_cfg):
     """
     result = {}
     result["source"] = export_item.get("source", "")
-    result["bodies"] = export_item.get("bodies", [])
+    result["bodies"] = screenshot_cfg.get("bodies", export_item.get("bodies", []))
     result["output_dir"] = os.path.abspath(screenshot_cfg.get("output_dir", "prints/images/"))
     result["views"] = screenshot_cfg.get("views", DEFAULT_SCREENSHOT_CONFIG["views"])
     result["resolution"] = screenshot_cfg.get("resolution", DEFAULT_SCREENSHOT_CONFIG["resolution"])
