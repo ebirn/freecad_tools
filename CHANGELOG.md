@@ -12,6 +12,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - The pre-commit hooks check the config against the schema, like `freecad-export`. An unknown key fails the hook.
   Before, the hooks ignored it (#112). The check needs `jsonschema` in the `python3` on your `PATH`.
 
+### Removed
+
+- The export no longer merges the 3MF metadata entries of a `template` (for example the title) into the output. It
+  still copies the slicer settings, and it still writes the `metadata` of the config and the git metadata. Before,
+  the merge failed for PrusaSlicer projects, because lib3mf cannot read them. It worked only for templates that
+  lib3mf can read, for example a 3MF that `freecad-export` wrote. If you use such a template, add the entries that
+  you need to `metadata` in the config (#92).
+
 ## [v0.9.0] - 2026-12-29
 
 ### Changed

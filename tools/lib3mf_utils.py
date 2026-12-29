@@ -224,112 +224,6 @@ def create_euler_transform(
     return transform
 
 
-def read_metadata_from_3mf(template_path: str) -> dict | None:
-    """
-    Read metadata from an existing 3MF template file.
-
-    Args:
-        template_path: Path to the template 3MF file
-
-    Returns:
-        Dictionary of metadata key-value pairs, or None if file doesn't exist or has no metadata
-
-    Notes:
-        - Returns only the metadata entries (name and value pairs)
-        - Ignores namespace and type information
-        - Returns empty dict if file exists but has no metadata
-    """
-    if not template_path or not Path(template_path).exists():
-        logger.warning(f"Template file not found: {template_path}")
-        return None
-
-    try:
-        wrapper = get_wrapper()
-        model = wrapper.CreateModel()
-
-        # Read template 3MF file
-        reader = model.QueryReader("3mf")
-        reader.SetStrictModeActive(False)
-        reader.ReadFromFile(template_path)
-
-        # Extract metadata
-        metadata_dict = {}
-        metadata_group = model.GetMetaDataGroup()
-        metadata_count = metadata_group.GetMetaDataCount()
-
-        logger.debug(f"Reading {metadata_count} metadata entries from template: {template_path}")
-
-        for i in range(metadata_count):
-            meta = metadata_group.GetMetaData(i)
-            name = meta.GetName()
-            value = meta.GetValue()
-            metadata_dict[name] = value
-            logger.debug(f"  Template metadata: {name} = {value}")
-
-        if metadata_count == 0:
-            logger.info(f"Template file has no metadata: {template_path}")
-            return {}
-
-        logger.info(f"Extracted {len(metadata_dict)} metadata entries from template")
-        return metadata_dict
-
-    except Exception as e:
-        logger.error(f"Failed to read metadata from template: {e}")
-        import traceback
-
-        logger.debug(traceback.format_exc())
-        return None
-
-
-def merge_metadata(template_metadata: dict | None, export_metadata: dict | None, precedence: str = "export") -> dict:
-    """
-    Merge template and export metadata with precedence rules.
-
-    Args:
-        template_metadata: Metadata from template 3MF file (lower priority)
-        export_metadata: Metadata from export config (higher priority by default)
-        precedence: Which metadata takes precedence:
-                   - "export" (default): Export metadata overrides template
-                   - "template": Template metadata overrides export
-                   - "merge": Combine without overrides (all keys preserved)
-
-    Returns:
-        Merged metadata dictionary
-
-    Notes:
-        - "export" mode: Start with template, add/override with export metadata
-        - "template" mode: Start with export, add/override with template metadata
-        - "merge" mode: Combine all, with export taking precedence
-    """
-    result = {}
-
-    if not template_metadata:
-        template_metadata = {}
-    if not export_metadata:
-        export_metadata = {}
-
-    if precedence == "template":
-        # Template takes precedence: start with export, override with template
-        result.update(export_metadata)
-        result.update(template_metadata)
-        logger.debug("Merge precedence: template > export")
-
-    elif precedence == "merge":
-        # Merge all keys, with export taking precedence
-        result.update(template_metadata)
-        result.update(export_metadata)
-        logger.debug("Merge precedence: export > template (merge mode)")
-
-    else:  # "export" (default)
-        # Export takes precedence: start with template, override with export
-        result.update(template_metadata)
-        result.update(export_metadata)
-        logger.debug("Merge precedence: export > template (default)")
-
-    logger.debug(f"Final merged metadata: {len(result)} keys")
-    return result
-
-
 def convert_stl_to_lib3mf_mesh(stl_file_path: str, mesh_object) -> dict:
     """
     Parse a binary STL file and add its mesh data to a lib3mf mesh object.
@@ -515,7 +409,7 @@ def create_3mf_from_stls(
     Args:
         stl_files: List of (body_label, stl_file_path) tuples
         output_path: Output 3MF file path
-        template_path: Optional template 3MF file to copy metadata from
+        template_path: Optional template 3MF file to copy the slicer settings from
         metadata: Optional metadata dictionary to embed in the 3MF file
                  (keys like "Project", "Author", "Version", "GitCommit", "GitBranch", etc.)
         transforms: Optional list of transform dictionaries matching stl_files order.
@@ -539,14 +433,6 @@ def create_3mf_from_stls(
         total_triangle_count = 0
         total_stl_size = 0
         per_body_metrics = {}
-
-        # Read template metadata BEFORE creating the main model
-        # This avoids potential conflicts with lib3mf's wrapper state
-        template_metadata = None
-        if template_path:
-            template_metadata = read_metadata_from_3mf(template_path)
-            if template_metadata:
-                logger.info(f"Loaded {len(template_metadata)} metadata entries from template")
 
         # Create a new 3MF model
         wrapper = get_wrapper()
@@ -595,15 +481,7 @@ def create_3mf_from_stls(
                 logger.warning(f"Failed to add build item with transform for {body_label}: {e}; retrying identity")
                 model.AddBuildItem(mesh_obj, wrapper.GetIdentityTransform())
 
-        # Add metadata if provided
-        if metadata or template_metadata:
-            # Merge template and export metadata
-            merged_metadata = merge_metadata(template_metadata, metadata, precedence="export")
-            if merged_metadata:
-                logger.debug(f"Final metadata: {list(merged_metadata.keys())}")
-                add_metadata_to_model(model, merged_metadata)
-            else:
-                logger.debug("No metadata to add")
+        add_metadata_to_model(model, metadata)
 
         # Write to file
         logger.info(f"Writing 3MF to {output_path}")
