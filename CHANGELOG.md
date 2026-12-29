@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-12-29
+
 ### Changed
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.8.2`. Before, they
@@ -14,6 +16,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `--dry-run` stops after a schema error. Before, it also checked the names in the source documents (#86).
 - Unknown keys in an export item, a body and their nested sections are errors, for example
   `export[0].plat: unknown key`. Keys that start with `x-` are allowed. Before, the tool ignored unknown keys (#86).
+  This includes `enabled` under `bom` and `techdraw`, which never had an effect.
 - An invalid `rotation` is an error: a wrong number of values, a value that is not a number (also a number in
   quotes), a missing `axis` or `angle`, or the axis `[0, 0, 0]`. Before, the export wrote the 3MF without the
   rotation and exited 0 (#86).
