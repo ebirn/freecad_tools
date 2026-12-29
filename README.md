@@ -1750,6 +1750,9 @@ The export also copies the slicer settings of the template into the output 3MF:
 `Metadata/Slic3r_PE.config` (PrusaSlicer) and `Metadata/project_settings.config` (OrcaSlicer). It does not copy
 parts that refer to the objects of the template, for example `Metadata/Slic3r_PE_model.config` or thumbnails.
 
+The export looks for the template at the given path, then in `.freecad_tools/`. If the file does not exist, the
+item fails in the export and in `--dry-run`. An item without `template` gets a 3MF without slicer settings.
+
 **Creating a Template**:
 1. Set up your printer settings in PrusaSlicer.
 2. Save the project as `template_print_settings.3mf`.

@@ -1270,7 +1270,8 @@ def resolve_template_path(template_name):
     Resolve the template 3MF file of an export item.
 
     Lookup order: the path as given, then `.freecad_tools/<file name>` beside it. There is no default template:
-    an item without a template, or with a template that does not exist, gets a 3MF without slicer settings.
+    an item without a template gets a 3MF without slicer settings. A template that does not exist fails the item
+    (missing_template_problem).
 
     Args:
         template_name: Name or path of the template file, or None
@@ -1300,7 +1301,16 @@ def resolve_template_path(template_name):
         logger.debug(f"Found template in .freecad_tools/: {abs_path}")
         return abs_path
 
-    logger.warning(f"Template '{template_name}' not found: the 3MF gets no slicer settings")
+    logger.debug(f"Template '{template_name}' not found")
+    return None
+
+
+def missing_template_problem(item):
+    """Error text if the item names a template that does not exist, else None."""
+    template = item.get("template")
+    if template and not resolve_template_path(template):
+        name = item.get("name", "export")
+        return f"Export item '{name}': template file does not exist: {template} (also not in .freecad_tools/)"
     return None
 
 
@@ -3335,6 +3345,9 @@ def main():
                 logger.info(f"    Source: {source}")
                 logger.info(f"    Output: {output or f'prints/{export_name}.3mf (default)'}")
                 logger.info(f"    Bodies: {bodies if bodies else '(all)'}")
+                template_problem = missing_template_problem(item)
+                if template_problem:
+                    problems.append(template_problem)
                 if not source or not os.path.exists(source):
                     problems.append(f"Export item '{export_name}': source file does not exist: {source}")
                     continue
@@ -3477,7 +3490,12 @@ def main():
                         sys.exit(1)
                 if bodies:
                     log_action(f"Exporting {len(bodies)} bodies")
-                    # Try to resolve template path (uses config value or falls back to default)
+                    template_problem = missing_template_problem(item)
+                    if template_problem:
+                        log_failure(template_problem)
+                        remove_stale_output(output)
+                        FreeCAD.closeDocument(doc_name)
+                        sys.exit(1)
                     resolved_template = resolve_template_path(template)
 
                     # Extract metadata from config item and environment

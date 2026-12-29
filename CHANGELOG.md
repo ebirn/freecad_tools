@@ -5,17 +5,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- A `template` that does not exist fails the item in the export and in `--dry-run`, with
+  `template file does not exist: <file>`. Before, the export logged a line and wrote a 3MF without the settings.
+
 ### Fixed
 
 - The output 3MF contains the slicer settings of the template (`Metadata/Slic3r_PE.config`,
   `Metadata/project_settings.config`). Before, the export dropped them and PrusaSlicer sliced the 3MF with its
   default settings (#99).
-- An item without a template, or with a template that does not exist, gets a 3MF without slicer settings. The
-  tool no longer falls back to `examples/default.3mf`, which holds the settings of one printer (#99).
+- An item without a template gets a 3MF without slicer settings. The tool no longer falls back to
+  `examples/default.3mf`, which holds the settings of one printer (#99).
 - An export without a template writes the 3MF, with `rotation` and `position` applied. Before, a package
   installed with pip wrote only STL files and exited 1, because the default template is not in the wheel (#100).
 - A template that exists only in `.freecad_tools/` is found. Before, the lookup used the current directory, not
   the project root (#100).
+- The paths in `tests/export_test_config.yml` are relative to the project root, so `just export` finds its
+  sources and templates again.
 - `fc_export.log` and `bom_utils.log` are written as UTF-8. Before, they used the system encoding, and on
   Windows (cp1252) each log line with an arrow or a check mark raised `UnicodeEncodeError` (#101).
 

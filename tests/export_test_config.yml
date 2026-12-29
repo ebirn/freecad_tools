@@ -5,61 +5,61 @@
 export:
   # 1. BASIC EXPORT - Simple body list
   - name: basic_export
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/basic_export.3mf
+    output: test_output/basic_export.3mf
     keep_stl: false
 
   # 2. MULTIPLE BODIES
   - name: multiple_bodies
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
-    output: ../test_output/multiple_bodies.3mf
+    output: test_output/multiple_bodies.3mf
     keep_stl: false
 
   # 3. DUPLICATE BODY
   - name: duplicate_body
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
       - Body
-    output: ../test_output/duplicate_body.3mf
+    output: test_output/duplicate_body.3mf
     keep_stl: false
 
   # 4. TEMPLATE EXPORT
   - name: template_export
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/template_export.3mf
-    template: ../examples/template_print_settings.3mf
+    output: test_output/template_export.3mf
+    template: templates/template_print_settings.3mf
     keep_stl: false
 
   # 5. STL RETENTION
   - name: stl_retention
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
-    output: ../test_output/stl_retention.3mf
+    output: test_output/stl_retention.3mf
     keep_stl: true
-    stl_output_dir: ../test_output/stl/
+    stl_output_dir: test_output/stl/
 
   # 6. CUSTOM METADATA
   - name: custom_metadata
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/custom_metadata.3mf
+    output: test_output/custom_metadata.3mf
     keep_stl: false
     metadata:
       Project: "Custom Metadata Test"
@@ -68,73 +68,73 @@ export:
 
   # 7. PROPERTY-BASED EXPORT
   - name: property_export
-    source: ../examples/example_properties.FCStd
+    source: examples/example_properties.FCStd
     body_source: properties
-    output: ../test_output/property_export.3mf
+    output: test_output/property_export.3mf
     keep_stl: false
 
   # 8. TECHDRAW EXPORT
   - name: techdraw_export
-    source: ../examples/example_techdraw.FCStd
+    source: examples/example_techdraw.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
       - Box
-    output: ../test_output/techdraw_export.3mf
+    output: test_output/techdraw_export.3mf
     keep_stl: false
     techdraw_source: all
     techdraw:
       pages: []
-      output_dir: ../test_output/drawings/
+      output_dir: test_output/drawings/
       format: pdf
     bom:
       source: assembly
-      output: ../test_output/bom.csv
+      output: test_output/bom.csv
       fields:
         - material
 
   # 9. TECHDRAW ONLY
   - name: techdraw_only
-    source: ../examples/example_techdraw.FCStd
+    source: examples/example_techdraw.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
-    output: ../test_output/techdraw_only.3mf
+    output: test_output/techdraw_only.3mf
     techdraw_source: all
     techdraw:
       pages: []
-      output_dir: ../test_output/drawings/
+      output_dir: test_output/drawings/
       format: pdf
 
   # 10. BOM ONLY
   - name: bom_only
-    source: ../examples/example_techdraw.FCStd
+    source: examples/example_techdraw.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
       - Box
-    output: ../test_output/bom_only.3mf
+    output: test_output/bom_only.3mf
     bom:
       source: assembly
-      output: ../test_output/bom_only.csv
+      output: test_output/bom_only.csv
       fields:
         - material
 
   # 11. SCREENSHOTS FULL
   - name: screenshots_full
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
-    output: ../test_output/screenshots_full.3mf
+    output: test_output/screenshots_full.3mf
     screenshot_source: export
     screenshots:
       enabled: true
-      output_dir: ../test_output/images/
+      output_dir: test_output/images/
       views: [isometric, front, top, right]
       resolution: [1920, 1080]
       background: [255, 255, 255, 255]
@@ -143,53 +143,53 @@ export:
 
   # 12. SCREENSHOTS MINIMAL
   - name: screenshots_minimal
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/screenshots_minimal.3mf
+    output: test_output/screenshots_minimal.3mf
     screenshot_source: export
     screenshots:
       enabled: true
-      output_dir: ../test_output/images/
+      output_dir: test_output/images/
 
   # 13. COMBINED: TechDraw + BOM + Screenshots
   - name: combined_export
-    source: ../examples/example_techdraw.FCStd
+    source: examples/example_techdraw.FCStd
     body_source: config
     bodies:
       - Body
       - Body001
-    output: ../test_output/combined_export.3mf
+    output: test_output/combined_export.3mf
     keep_stl: false
     screenshot_source: export
     screenshots:
       enabled: true
-      output_dir: ../test_output/images/
+      output_dir: test_output/images/
       views: [isometric, front]
       format: png
     techdraw_source: all
     techdraw:
       pages: []
-      output_dir: ../test_output/drawings/
+      output_dir: test_output/drawings/
       format: pdf
     bom:
       source: assembly
-      output: ../test_output/bom_combined.csv
+      output: test_output/bom_combined.csv
 
   # 14. SLICER EXAMPLE - Native profile mode
   - name: slicer_prusa_example
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/slicer_prusa_example.3mf
-    template: ../examples/template_print_settings.3mf
+    output: test_output/slicer_prusa_example.3mf
+    template: templates/template_print_settings.3mf
     keep_stl: false
     slicer:
       enabled: true
       engine: prusa
-      output_dir: ../test_output/gcode/
+      output_dir: test_output/gcode/
       output_name: "{name}_{engine}_{date}.gcode"
       run_after_export: true
       prusa:
@@ -199,17 +199,17 @@ export:
 
   # 15. SLICER EXAMPLE - Orca native profile mode
   - name: slicer_orca_example
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body001
-    output: ../test_output/slicer_orca_example.3mf
-    template: ../examples/template_print_settings.3mf
+    output: test_output/slicer_orca_example.3mf
+    template: templates/template_print_settings.3mf
     keep_stl: false
     slicer:
       enabled: true
       engine: orca
-      output_dir: ../test_output/gcode/
+      output_dir: test_output/gcode/
       output_name: "{name}_{engine}_{date}.gcode"
       run_after_export: true
       # orca:
@@ -220,17 +220,17 @@ export:
   # 16. SLICER EXAMPLE - Prusa profiles from template metadata
   # Leaves prusa profile fields empty; values are derived from Metadata/Slic3r_PE.config
   - name: slicer_prusa_template_profiles
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/slicer_prusa_template_profiles.3mf
-    template: ../examples/default.3mf
+    output: test_output/slicer_prusa_template_profiles.3mf
+    template: examples/default.3mf
     keep_stl: false
     slicer:
       enabled: true
       engine: prusa
-      output_dir: ../test_output/gcode/
+      output_dir: test_output/gcode/
       output_name: "{name}_{engine}_{date}.gcode"
       run_after_export: true
       prusa: {}
@@ -238,17 +238,17 @@ export:
   # 17. SLICER EXAMPLE - Orca settings from template metadata
   # Leaves orca config empty; settings are loaded from Metadata/Slic3r_PE.config
   - name: slicer_orca_template_profiles
-    source: ../examples/example.FCStd
+    source: examples/example.FCStd
     body_source: config
     bodies:
       - Body
-    output: ../test_output/slicer_orca_template_profiles.3mf
-    template: ../examples/default.3mf
+    output: test_output/slicer_orca_template_profiles.3mf
+    template: examples/default.3mf
     keep_stl: false
     slicer:
       enabled: true
       engine: orca
-      output_dir: ../test_output/gcode/
+      output_dir: test_output/gcode/
       output_name: "{name}_{engine}_{date}.gcode"
       run_after_export: true
       orca: {}
