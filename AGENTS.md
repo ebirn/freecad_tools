@@ -381,6 +381,7 @@ New tasks use the "Development Task" issue template (`.github/ISSUE_TEMPLATE/tas
 | `.github/workflows/codeql.yml` | CodeQL for Python and workflows; required by the ruleset |
 | `.github/workflows/release.yml` | on a `v*` tag: PyPI publish (`publish-pypi.yml`) and GitHub release with the distributions |
 | `.github/workflows/build-container-image.yml` | container images to GHCR after CI passes |
+| `.github/workflows/update-release-tag.yml` | moves the images `freecad-release` and `tools-release`, then the tag `release`, to the newest published release that has both images |
 | `.github/workflows/cleanup-container-images.yml` | deletes old GHCR image versions |
 | `.github/workflows/reusable-build-3mf-artifacts.yml` | reusable: build outputs in a consumer repository |
 | `.github/workflows/reusable-publish-release.yml` | reusable: publish a rolling `nightly` prerelease (`is_rolling_release: true`) or a versioned release (`false`) |
@@ -391,6 +392,8 @@ The two reusable workflows are a consumer API:
 - Do not use `tools/` scripts of this repository in `workflow_call` runs.
 - Validate only caller inputs and outputs (for example `bundle_paths`, `asset_paths`, generated files).
 - Write failure messages that a consumer maintainer can act on.
+- The default of `container_image` is empty: `reusable-build-3mf-artifacts.yml` selects the image from
+  `job.workflow_ref`. `actionlint` 1.7 does not know this property and reports it.
 - In `reusable-publish-release.yml`, `dry_run: true` validates and publishes nothing, and publish runs for
   the same release are serialized (concurrency group).
 - Caller examples are in `examples/workflows/`. Test end to end in the sandbox repository
@@ -419,7 +422,13 @@ Do this only when the operator asks for a release.
    ```
 
    The tag starts `.github/workflows/release.yml`.
-6. Make sure open follow-up work is captured in GitHub Issues.
+6. Check that `.github/workflows/update-release-tag.yml` moved the tag `release`:
+   `git ls-remote origin refs/tags/release 'refs/tags/vX.Y.Z^{}'` prints the same commit twice. The workflow runs
+   after the image build and after `release.yml`. If GitHub refused to move the tag, the log has the command for it.
+7. Make sure open follow-up work is captured in GitHub Issues.
+
+If a release is bad, mark it as a prerelease on GitHub and start `update-release-tag.yml` by hand on `main`. It
+moves the images and the tag `release` back to the previous version.
 
 ## Documentation lookup
 
@@ -589,6 +598,11 @@ The callers in `examples/workflows/` call the reusable workflows of freecad_tool
 
 Keep `dry_run: true` in the caller for pull requests: that run needs no FreeCAD on the runner and publishes
 nothing.
+
+The callers pin a release (`@vX.Y.Z`). `@release` follows the newest release, with breaking changes and without a
+pull request: do not change the reference unless the operator asks. For versions after `v0.9.0`, the reference
+also selects the container image if `container_image` is not set. See README.md "Pinning". If the step "Pull container
+image" fails with `Cannot pull the container image`, correct the reference or `container_image`.
 
 A failed `validate-export / build-3mf-artifacts` job means that the dry run failed in CI. Open the "Run export"
 step log, then run `freecad-export --dry-run` locally. If the log shows `Config file not found in caller

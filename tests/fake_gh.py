@@ -2,6 +2,7 @@
 """Fake `gh` for workflow step tests: records each call and keeps release state in a JSON file.
 
 State file ($FAKE_GH_STATE): {"tags": {tag: sha}, "releases": {tag: {"prerelease": bool, "assets": [names]}}}
+A release can also have "draft": true. `release list` applies the --exclude flags and prints the tag names.
 A release can also have "body" (its notes): `--notes-file` sets it, `view --json body` prints it.
 Call log ($FAKE_GH_LOG): one JSON list of arguments per line.
 $FAKE_GH_FAIL: a command prefix (for example "release upload") that exits 1 without changing state.
@@ -17,8 +18,21 @@ import sys
 from pathlib import Path
 
 DEFAULT_BRANCH_SHA = "default-branch-head"
-VALUE_FLAGS = {"--json", "--jq", "--title", "--notes-file", "--target", "--repo", "--name", "--dir", "-X", "-f", "-F"}
-BOOL_FLAGS = {"--prerelease", "--clobber", "--yes"}
+VALUE_FLAGS = {
+    "--json",
+    "--jq",
+    "--title",
+    "--notes-file",
+    "--target",
+    "--repo",
+    "--name",
+    "--dir",
+    "--limit",
+    "-X",
+    "-f",
+    "-F",
+}
+BOOL_FLAGS = {"--prerelease", "--clobber", "--yes", "--exclude-drafts", "--exclude-pre-releases"}
 
 
 def _positionals(args):
@@ -65,8 +79,17 @@ def main(args):
     if cmd[0] == "api":
         # gh api [-X METHOD] repos/<owner>/<repo>/git/ref(s)/tags/<tag> [-f sha=..]
         path = next(a for a in args[1:] if a.startswith("repos/"))
+        if _flag(args, "-X") == "POST":  # create a ref: -f ref=refs/tags/<tag> -f sha=..
+            fields = dict(a.split("=", 1) for a in args if a.startswith(("ref=", "sha=")))
+            tags[fields["ref"].removeprefix("refs/tags/")] = fields["sha"]
+            state_file.write_text(json.dumps(state))
+            return 0
         tag = path.split("/tags/", 1)[1]
-        if _flag(args, "-X") == "PATCH":
+        if "/matching-refs/" in path:  # no match is an empty list, not HTTP 404
+            print(tags.get(tag, ""))
+        elif "/commits/refs/tags/" in path:
+            print(tags[tag])
+        elif _flag(args, "-X") == "PATCH":
             if tag not in tags:
                 return 1
             tags[tag] = next(a for a in args if a.startswith("sha="))[4:]
@@ -77,6 +100,11 @@ def main(args):
             print(json.dumps({"ref": f"refs/tags/{tag}", "object": {"sha": tags[tag]}}))
     elif cmd[0] != "release":
         raise SystemExit(f"fake gh: unsupported call {args}")
+    elif cmd[1] == "list":
+        for tag, release in releases.items():
+            hidden = release.get("draft") and "--exclude-drafts" in args
+            if not hidden and not (release.get("prerelease") and "--exclude-pre-releases" in args):
+                print(tag)
     elif cmd[1] == "view":
         tag = pos[0]
         if tag not in releases:

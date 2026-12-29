@@ -40,9 +40,14 @@ on:
         default: "prints/**"
         type: string
       container_image:
-        description: Container image used to run export workflow
+        description: Container image that runs the export. If empty, the ref of this workflow selects it.
         required: false
-        default: "ghcr.io/ebirn/freecad_tools:freecad-latest"
+        default: ""
+        type: string
+      workflow_ref:
+        description: Set by reusable-publish-release.yml only. The workflow reference that selects the image.
+        required: false
+        default: ""
         type: string
       runner:
         description: GitHub runner label (must provide FreeCAD for non-dry runs)
@@ -95,9 +100,9 @@ on:
         default: "prints/**"
         type: string
       container_image:
-        description: Container image used to run export workflow
+        description: Container image that runs the export. If empty, the ref of this workflow selects it.
         required: false
-        default: "ghcr.io/ebirn/freecad_tools:freecad-latest"
+        default: ""
         type: string
       runner:
         description: GitHub runner label (must provide FreeCAD for non-dry runs)
@@ -133,20 +138,43 @@ jobs:
 
       - name: Pull container image
         shell: bash
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          # The ref of this file, as in "uses: <file>@<ref>". github.workflow_ref names the caller. In a call from
+          # reusable-publish-release.yml, job.workflow_ref holds a commit, so that workflow passes its own ref.
+          WORKFLOW_REF: ${{ inputs.workflow_ref || job.workflow_ref }}
         run: |
           set -euo pipefail
-          image="${{ inputs.container_image ||
-            github.event.inputs.container_image ||
-            'ghcr.io/ebirn/freecad_tools:freecad-latest' }}"
-          docker pull "$image"
+          image="$CONTAINER_IMAGE"
+          origin="input container_image"
+          if [[ -z "$image" ]]; then
+            ref="${WORKFLOW_REF#*@}"
+            origin="workflow reference '$ref'"
+            if [[ "$ref" == refs/tags/* ]]; then
+              tag="${ref#refs/tags/}"
+              tag="${tag//\//-}"
+            elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              tag="${ref:0:7}"
+            elif [[ "$ref" == refs/heads/* ]]; then
+              tag="latest"
+            else
+              echo "Cannot select a container image for the $origin. Set the input container_image." >&2
+              exit 1
+            fi
+            image="ghcr.io/ebirn/freecad_tools:freecad-$tag"
+          fi
+          echo "Container image: $image (from the $origin)"
+          if ! docker pull "$image"; then
+            echo "Cannot pull the container image $image (from the $origin)." >&2
+            echo "If the image does not exist, use another reference or set the input container_image." >&2
+            exit 1
+          fi
+          echo "EXPORT_IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Start export container service
         shell: bash
         run: |
           set -euo pipefail
-          image="${{ inputs.container_image ||
-            github.event.inputs.container_image ||
-            'ghcr.io/ebirn/freecad_tools:freecad-latest' }}"
           container_name="freecad-tools-export-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "EXPORT_CONTAINER_NAME=$container_name" >> "$GITHUB_ENV"
 
@@ -158,7 +186,7 @@ jobs:
             -e UV_LINK_MODE=copy
             -v "$GITHUB_WORKSPACE:/project"
           )
-          docker run "${docker_args[@]}" "$image"
+          docker run "${docker_args[@]}" "$EXPORT_IMAGE"
 
       - name: Run export
         shell: bash

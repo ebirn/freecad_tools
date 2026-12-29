@@ -167,7 +167,9 @@ Your repository refers to `freecad_tools` in three places:
 | `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.9.0` |
 | `rev:` in `.pre-commit-config.yaml` | `v0.9.0` |
 
-Change the workflow reference and `container_image` together. Reference: [Pinning](#pinning).
+Change the workflow reference and `container_image` together. Versions after `v0.9.0` select the image
+themselves, so `container_image` is not necessary with them. To follow the newest release instead of a fixed
+version, see [Pinning](#pinning). `rev:` needs a fixed version: pre-commit does not update a moving tag.
 
 ### Upgrade freecad_tools
 
@@ -343,7 +345,8 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. `freecad-release` and `tools-release` are copies of the
+images of the newest release (`.github/workflows/update-release-tag.yml`). The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -419,7 +422,8 @@ repository needs a `README.md`.
 | `gui_session` | `item` | `item`: one GUI session per export item. `run`: one GUI session for the full run. |
 | `dry_run` | `true` | `true`: check the config only (`--dry-run --slicer-dry-run`), write no files, upload no artifact. Set `false` to export. |
 | `artifact_glob` | `prints/**` | Files to upload as the artifact `freecad-tools-artifacts`. |
-| `container_image` | `ghcr.io/ebirn/freecad_tools:freecad-latest` | Image that runs the export. See [Pinning](#pinning). |
+| `container_image` | `""` | Image that runs the export. Empty: the reference of the workflow selects it. See [Pinning](#pinning). |
+| `workflow_ref` | `""` | Only for `reusable-publish-release.yml`, which passes its own reference here. Do not set it. |
 | `runner` | `ubuntu-latest` | Runner label. |
 | `output_root` | `""` | `--output-root` for the export. Empty: the config or the project root decides. |
 | `techdraw_timeout` | `300` | TechDraw timeout in seconds (`FREECAD_TOOLS_TECHDRAW_TIMEOUT`). |
@@ -433,7 +437,7 @@ repository needs a `README.md`.
 | `gui_session` | `run` | GUI session mode of the export (`item` or `run`). |
 | `dry_run` | `false` | `true`: check `bundle_paths` and the export config only. Creates or changes no tag, release or asset. |
 | `runner` | `ubuntu-latest` | Runner label. |
-| `container_image` | `ghcr.io/ebirn/freecad_tools:freecad-latest` | Image that runs the export. See [Pinning](#pinning). |
+| `container_image` | `""` | Image that runs the export. Empty: the reference of the workflow selects it. See [Pinning](#pinning). |
 | `output_root` | `generated` | Output root of the export. All of it goes into the artifact. |
 | `techdraw_timeout` | `300` | TechDraw timeout in seconds. |
 | `is_rolling_release` | `false` | `true`: release `nightly`, updated in place on each run. `false`: versioned release. |
@@ -470,25 +474,41 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 The examples pin to the release `v0.9.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
 directory (#57), and the registry has no image for it.
 
-The workflow reference alone does not pin the tool. `container_image` defaults to `freecad-latest`, which
-changes with every push to the default branch. To pin, set both to the same version:
+If you do not set `container_image`, the workflow selects the image from its own reference:
+
+| Reference | Image |
+| --- | --- |
+| `@release` | `freecad-release` |
+| `@vX.Y.Z` | `freecad-vX.Y.Z` |
+| `@<full commit SHA>` | `freecad-<first 7 characters>` |
+| `@main` or another branch | `freecad-latest` |
+
+If you set `container_image`, the workflow uses that image. If the image does not exist, the job fails and names
+the image and the reference.
+
+`v0.9.0` and older versions do not select the image: they use `freecad-latest`. With these versions, set
+`container_image` to the same version, as the examples do:
 
 ```yaml
 jobs:
   publish:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@vX.Y.Z
+    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@v0.9.0
     with:
-      container_image: ghcr.io/ebirn/freecad_tools:freecad-vX.Y.Z
+      container_image: ghcr.io/ebirn/freecad_tools:freecad-v0.9.0
       # other inputs as in examples/workflows/nightly.yml
 ```
 
-`examples/workflows/ci.yml` needs the same two values: `@vX.Y.Z` and `container_image`.
+Select the reference by how you want to get new versions:
 
-To follow the development version, use `@main` and leave `container_image` unset. Both then change with
-every push to `main`.
+- `@vX.Y.Z`: the version changes only when you edit the workflow. A tool such as Dependabot can open a pull
+  request for each new version.
+- `@release`: the Git tag `release` and the images `freecad-release` and `tools-release` move to each new release.
+  New versions arrive without a pull request, and so do breaking changes. During an update, a run can get the
+  new image with the old workflow for a short time. While `release` points to `v0.9.0`, the image is `freecad-latest`.
+- `@main`: the workflow and the image change with every push to `main`, also with unreleased changes.
 
-To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
-An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
+An image exists only if CI passed and the image build ran for that tag or commit. The registry
+keeps the image of a commit only if the commit has a Git tag or is recent. Look the image up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
 On 2026-12-29 there were images for `v0.5.0`, `v0.7.0`, `v0.8.0` to `v0.8.2` and `v0.9.0`, and none for `v0.6.0`.
 
@@ -561,7 +581,11 @@ Use this runbook for versioned releases that you can reproduce.
 
 - **Reference drift**
   - Symptom: the behaviour changed after an update of the upstream workflow.
-  - Fix: pin the workflow reference and `container_image` together (see [Pinning](#pinning)).
+  - Fix: use a fixed version instead of `@release` or `@main` (see [Pinning](#pinning)).
+
+- **Cannot pull the container image**
+  - Symptom: `build-3mf-artifacts` fails in the step "Pull container image" and names the image and the reference.
+  - Fix: use a reference that has an image, or set `container_image` (see [Pinning](#pinning)).
 
 #### Fresh-User Trial Checklist
 

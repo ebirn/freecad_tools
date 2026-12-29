@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- The Git tag `release` and the images `freecad-release` and `tools-release` follow the newest release. Use
+  `@release` in `uses:` to get new versions without an edit. `release` moves away from `v0.5.0`, where it stayed
+  before (#95).
 - `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
   their bounding boxes and export properties, TechDraw pages, spreadsheets and assemblies. It needs no config (#88).
 - The export and `--dry-run` log a warning if a configured body name is the Name of one object and the Label of
@@ -14,6 +17,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- The default of `container_image` changes for callers that pin a version and do not set it. The reusable workflows
+  now select the image from their own reference: `@release` uses `freecad-release`, `@vX.Y.Z` uses
+  `freecad-vX.Y.Z`, a commit uses `freecad-<first 7 characters>`, and a branch uses `freecad-latest`. Before, the
+  default was `freecad-latest` for every reference. If the image does not exist, the job fails (#95).
+- The image cleanup keeps the images `freecad-<first 7 characters>` and `tools-<first 7 characters>` of commits
+  that have a Git tag. Before, it could delete them after 7 days (#95).
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
   pinned `v0.8.2`.
 - The pre-commit hooks check the config against the schema, like `freecad-export`. An unknown key fails the hook.
@@ -31,9 +40,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
   no name matched: the export wrote an empty BOM CSV. In v0.9.0, the name of an assembly failed with `not found`.
-
-### Fixed
-
 - Screenshots show only the bodies and the background. Before, the FreeCAD navigation cube and the axis cross covered
   a part of each image. The FreeCAD preferences do not change (#115).
 - A screenshot of a link or a body in a hidden assembly shows the part. Before, the image was empty and the run
