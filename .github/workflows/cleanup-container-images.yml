@@ -102,10 +102,11 @@ jobs:
             printf '%s\n' "tools-${branch}" "freecad-${branch}" >> "$keep_tags_file"
           done < <(gh api --paginate "repos/${OWNER}/${REPO}/branches?per_page=100" --jq '.[].name')
 
-          # Keep tag-derived tags for existing Git tags.
+          # Keep tag-derived tags for existing Git tags, also by commit: a caller that pins the commit of a
+          # release gets the image <variant>-<short SHA>.
           while IFS= read -r tag; do
             printf '%s\n' "tools-${tag}" "freecad-${tag}" >> "$keep_tags_file"
-          done < <(gh api --paginate "repos/${OWNER}/${REPO}/tags?per_page=100" --jq '.[].name')
+          done < <(gh api --paginate "repos/${OWNER}/${REPO}/tags?per_page=100" --jq '.[] | .name, .commit.sha[0:7]')
 
           # Keep release-derived tags (explicit release refs).
           while IFS= read -r rel_tag; do

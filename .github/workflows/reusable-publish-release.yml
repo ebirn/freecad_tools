@@ -36,9 +36,9 @@ on:
         default: "ubuntu-latest"
         type: string
       container_image:
-        description: Container image used by validation job
+        description: Container image that runs the export. If empty, the ref of this workflow selects it.
         required: false
-        default: "ghcr.io/ebirn/freecad_tools:freecad-latest"
+        default: ""
         type: string
       output_root:
         description: Output root override passed to export workflow

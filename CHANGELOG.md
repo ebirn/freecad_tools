@@ -5,8 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- The Git tag `release` and the images `freecad-release` and `tools-release` follow the newest release. Use
+  `@release` in `uses:` to get new versions without an edit. `release` moves away from `v0.5.0`, where it stayed
+  before (#95).
+
 ### Changed
 
+- The default of `container_image` changes for callers that pin a version and do not set it. The reusable workflows
+  now select the image from their own reference: `@release` uses `freecad-release`, `@vX.Y.Z` uses
+  `freecad-vX.Y.Z`, a commit uses `freecad-<first 7 characters>`, and a branch uses `freecad-latest`. Before, the
+  default was `freecad-latest` for every reference. If the image does not exist, the job fails (#95).
+- The image cleanup keeps the images `freecad-<first 7 characters>` and `tools-<first 7 characters>` of commits
+  that have a Git tag. Before, it could delete them after 7 days (#95).
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
   pinned `v0.8.2`.
 

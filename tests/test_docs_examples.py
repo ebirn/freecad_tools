@@ -217,6 +217,7 @@ def test_pre_commit_run_gets_no_extra_args():
 
 def test_readme_image_tags_match_build_workflow():
     # build-container-image.yml tags: <variant>-<sha|ref> and latest / freecad-latest
+    # update-release-tag.yml tags: <variant>-release
     tags = set(re.findall(r"ghcr\.io/ebirn/freecad_tools:([\w.<>-]+)", README))
     tags |= set(re.findall(r"`((?:slim|tools|freecad)-[\w.<>-]+)`", README))
     tags |= set(re.findall(r"`((?:slim|tools|freecad)?-?latest)`", README))
@@ -227,7 +228,7 @@ def test_readme_image_tags_match_build_workflow():
     tags -= not_tags
     assert tags
     concrete = {t for t in tags if "<" not in t and "X.Y.Z" not in t}  # placeholders
-    scheme = r"latest|freecad-latest|(?:tools|freecad)-(?:main|v\d+\.\d+\.\d+|[0-9a-f]{7})"
+    scheme = r"latest|freecad-latest|(?:tools|freecad)-(?:main|release|v\d+\.\d+\.\d+|[0-9a-f]{7})"
     bad = sorted(t for t in concrete if not re.fullmatch(scheme, t))
     assert not bad, f"README names image tags the build does not create: {bad}"
     git_tags = _git_tags()
@@ -358,7 +359,9 @@ def test_caller_uses_existing_inputs_and_permissions(path):
         if re.fullmatch(r"v\d+\.\d+\.\d+", ref):
             # A release ref pins the image of the same release (README "Pinning")
             image = (job.get("with") or {}).get("container_image")
-            assert image == f"ghcr.io/ebirn/freecad_tools:freecad-{ref}", f"{path.name}: container_image {image}"
+            # Versions after v0.9.0 select the image themselves (#95)
+            if image is not None or tuple(int(p) for p in ref[1:].split(".")) <= (0, 9, 0):
+                assert image == f"ghcr.io/ebirn/freecad_tools:freecad-{ref}", f"{path.name}: container_image {image}"
             assert ref not in TAGS_WITHOUT_IMAGE, f"{path.name}: no image exists for {ref}"
             git_tags = _git_tags()
             assert not git_tags or ref in git_tags, f"{path.name}: {ref} is not a git tag"
