@@ -56,6 +56,135 @@ The 3MF file is ready for printing.
 
 ---
 
+## Consumer Integration Guide
+
+This guide sets up `freecad_tools` in your FreeCAD project repository. At the end, you have a local
+export, an export on each `git push`, a check of each pull request, a nightly release and versioned
+releases. Each step gives the command or the file to copy, the expected result, and the reference section.
+If an AI agent works in your repository, give it the instructions in [AGENTS.md](AGENTS.md).
+
+You need FreeCAD, Python 3.10 or newer, [uv](https://docs.astral.sh/uv/), and a GitHub repository for your
+project. The [demo repository](https://github.com/ebirn/freecad_release_demo) shows a working setup.
+In the commands, `/path/to/freecad_tools` is your local clone of this repository.
+
+### Step 1: Install freecad_tools locally
+
+1. Clone the repository: `git clone https://github.com/ebirn/freecad_tools.git`.
+2. In the clone, install the dependencies: `uv sync`.
+3. Check the environment: `/path/to/freecad_tools/.venv/bin/freecad-export --doctor`.
+
+Expected result: the report ends with `Result: OK`. Without a config, `warn` lines are normal. If a line
+shows `missing`, follow its hint. Reference:
+[Option 2: Clone and install from source](#option-2-clone-and-install-from-source),
+[Diagnosing setup issues](#diagnosing-setup-issues).
+
+### Step 2: Export locally
+
+Run these commands in the root of your project repository. In these steps, `freecad-export` stands for
+`/path/to/freecad_tools/.venv/bin/freecad-export`. If you activate the virtual environment of the clone
+(see Step 3), `freecad-export` works as it is.
+
+1. Create the config directory: `mkdir -p .freecad_tools`.
+2. Copy the [minimal config](#caller-workflows-to-copy) to `.freecad_tools/config.yml`.
+3. Set `source` to your `.FCStd` file and `bodies` to the Label or Name of each body. To try the guide
+   first, copy `/path/to/freecad_tools/examples/example.FCStd` into your project and keep the config
+   as it is.
+4. List the export items: `freecad-export --list-exports`. Expected result: a log line with the item
+   name, `INFO - example`.
+5. Check the config without export: `freecad-export --dry-run`. Expected result: exit code 0 and
+   `Config validation passed. Run without --dry-run to perform export.`
+6. Export: `freecad-export`. Expected result: the file `prints/example.3mf`.
+7. Add `fc_export.log` and `prints/` to `.gitignore`. Each run writes the log file into the project root.
+
+If a body name is wrong, the dry run exits with 1 and logs `body '<name>' not found in '<file>'`.
+For all config keys, see [`examples/config.yml`](examples/config.yml) and the
+[Full Configuration Reference](#full-configuration-reference). For editor completion, see
+[Configuration Schema](#configuration-schema).
+
+### Step 3: Export on each push
+
+The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML and `lib3mf`. The virtual environment of the clone has them: activate it with
+`source /path/to/freecad_tools/.venv/bin/activate`.
+
+1. Copy the hook config:
+   `cp /path/to/freecad_tools/examples/pre-commit-config.yaml.example .pre-commit-config.yaml`.
+2. Install pre-commit: `pip install pre-commit`.
+3. Install the hook: `pre-commit install --hook-type pre-push`. Expected result:
+   `pre-commit installed at .git/hooks/pre-push`.
+4. Run the hook once: `pre-commit run freecad-export-manual --hook-stage manual`. Expected result:
+   `FreeCAD 3MF Export (Manual)....Passed`.
+
+The hook fails with `files were modified by this hook` if the export changes a file that git tracks.
+Step 2 puts the outputs and the log file into `.gitignore` to prevent this. Reference:
+[1. Automatic Exports with Git Hooks](#1-automatic-exports-with-git-hooks).
+
+### Step 4: Check each pull request
+
+1. Copy [`examples/workflows/ci.yml`](examples/workflows/ci.yml) into the directory
+   `.github/workflows/` of your repository.
+2. Commit the `.FCStd` file, `.freecad_tools/config.yml`, `.gitignore`, a `README.md` and the workflow.
+3. Push a branch and open a pull request.
+
+Expected result: the check `validate-export / build-3mf-artifacts` passes. It runs the dry run of step 2
+in the `freecad` container image and writes no files. If a body name is wrong, the check fails with
+`body '<name>' not found in '<file>'`. Reference:
+[Reusable GitHub Workflows (for Consumer Repos)](#reusable-github-workflows-for-consumer-repos).
+
+### Step 5: Publish a nightly release
+
+1. Copy [`examples/workflows/nightly.yml`](examples/workflows/nightly.yml) into the directory
+   `.github/workflows/` of your repository.
+2. In `bundle_paths`, replace `MyProject.FCStd` with the name of your `.FCStd` file.
+3. Set `bundle_name` to the file name that the release assets get.
+4. Merge the change into `main`.
+5. Start the workflow once by hand: `gh workflow run nightly.yml`.
+
+Expected result: a prerelease named `nightly` with the assets `<bundle_name>.zip` and `<bundle_name>.tar.gz`.
+After that, the workflow runs every night.
+
+`bundle_paths` lists repository files for the bundle. Each one must exist, or the run fails.
+`generated_paths` lists export outputs. Missing ones are skipped. Reference:
+[Inputs of `reusable-publish-release.yml`](#inputs-of-reusable-publish-releaseyml),
+[Nightly Release Runbook](#nightly-release-runbook).
+
+### Step 6: Publish versioned releases
+
+1. Copy [`examples/workflows/tag.yml`](examples/workflows/tag.yml) into the directory
+   `.github/workflows/` of your repository.
+2. Change `bundle_paths` and `bundle_name` as in step 5, and merge the change into `main`.
+3. Tag a commit on `main` and push the tag: `git tag v1.0.0 && git push origin v1.0.0`.
+
+Expected result: a release `v1.0.0` with the assets `<bundle_name>-v1.0.0.zip` and
+`<bundle_name>-v1.0.0.tar.gz`. Reference: [Tagged Release Runbook](#tagged-release-runbook).
+
+### Pin the freecad_tools version
+
+Your repository refers to `freecad_tools` in three places:
+
+| Place | Value in the examples |
+| --- | --- |
+| `uses:` in the workflows | `@v0.7.0` |
+| `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.7.0` |
+| `rev:` in `.pre-commit-config.yaml` | `v0.7.0` |
+
+Change the workflow reference and `container_image` together. Reference: [Pinning](#pinning).
+
+### Upgrade freecad_tools
+
+Do these steps when you change the pinned version:
+
+1. Read [`CHANGELOG.md`](CHANGELOG.md) from your version to the new one. Look for changed config keys,
+   changed workflow inputs and the sections `Breaking Changes` and `Changed`.
+2. In the clone, check out the new version: `git fetch --tags && git checkout vX.Y.Z && uv sync`.
+3. In your project, run `freecad-export --doctor --config .freecad_tools/config.yml` and
+   `freecad-export --dry-run`. The dry run also validates the config against the schema.
+4. Fix each error and each deprecation warning. Reference: [Backward Compatibility](#backward-compatibility).
+5. On a branch, change the three places in the table above and open a pull request. Expected result:
+   the pull request check of Step 4 passes with the new version.
+6. Merge the pull request, then start the nightly workflow by hand: `gh workflow run nightly.yml`.
+
+---
+
 ## Command-Line Interface
 
 ### Quick Reference
@@ -168,7 +297,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.5.0`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.7.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -292,9 +421,8 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 
 #### Pinning
 
-The examples use `@main`. For stable pipelines, pin to a tag or a commit SHA. Do not pin to `v0.6.0`: it
-fails when `bundle_paths` contains a directory (fixed on `main`, #57), and the registry has no image for it.
-Pin when a release after `v0.6.0` exists.
+The examples pin to the release `v0.7.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
+directory (#57), and the registry has no image for it.
 
 The workflow reference alone does not pin the tool. `container_image` defaults to `freecad-latest`, which
 changes with every push to the default branch. To pin, set both to the same version:
@@ -308,12 +436,15 @@ jobs:
       # other inputs as in examples/workflows/nightly.yml
 ```
 
-`examples/workflows/ci.yml` needs the same two changes: `@vX.Y.Z` and `container_image`.
+`examples/workflows/ci.yml` needs the same two values: `@vX.Y.Z` and `container_image`.
+
+To follow the development version, use `@main` and leave `container_image` unset. Both then change with
+every push to `main`.
 
 To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
 An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
-On 2026-12-28 there were images for `v0.5.0` and none for `v0.6.0`.
+On 2026-12-29 there were images for `v0.5.0` and `v0.7.0`, and none for `v0.6.0`.
 
 ### Publishing Runbooks (Operator Guide)
 
@@ -1106,6 +1237,43 @@ ClipCross,4,,"PETG, printed"
 
 ---
 
+### 10. Bodies from Several Documents
+
+Put bodies from more than one FCStd file into one 3MF file. `documents` lists the other files, each with its
+own `bodies` list:
+
+```yaml
+export:
+  - name: Kit
+    source: examples/example.FCStd
+    body_source: config
+    bodies:
+      - Body                              # Cube
+    documents:
+      - source: examples/example_properties.FCStd
+        bodies:
+          - Body001                       # Ball
+          - body: Body003                 # Angles
+            position: [60, 0, 0]
+```
+
+- The 3MF file holds the bodies of `source` first, then the bodies of each document in the order of the list.
+  A relative `documents[].source` resolves like `source`.
+- Each document needs a `bodies` list. A body is a Name or Label, or a mapping with `body`, `rotation` and
+  `position`, as in `bodies`. A body can be listed more than once. A document entry has only `source` and
+  `bodies`: put `rotation` and `position` on each body.
+- `plate` checks the bodies of all documents together. `template`, `metadata`, `keep_stl`, `output_root` and
+  the slicer work as for one document.
+- TechDraw, screenshots and BOM use the `source` document only.
+- The names in `bodies` must be in `source`. A name that only another document has is a missing body.
+- The object names in the 3MF come from the body Labels. Two exported bodies with the same Label fail the
+  item. Rename one of them in FreeCAD. Other objects with the same Label are no problem.
+- The export and `--dry-run` fail with the item name, the document and the body if a document does not exist,
+  is corrupt, or is listed twice (also through a symlink), if a body is missing or malformed, or if two
+  exported bodies have the same Label.
+
+---
+
 ## Full Configuration Reference
 
 ### Top-Level Configuration
@@ -1325,6 +1493,11 @@ export:
         position: [10, 0, 0]
     # OR leave empty to use marked bodies:
     # bodies: []
+
+    # Bodies from other FCStd files, in the same 3MF (optional, see "Bodies from Several Documents")
+    documents:
+      - source: OtherPart.FCStd           # Required: FreeCAD file path
+        bodies: [Lid]                     # Required: at least one body, same format as bodies
 
     # Output location (optional, defaults to prints/{name}.3mf)
     output: prints/MyExport.3mf
@@ -1623,11 +1796,16 @@ freecad_tools/
 
 ## Installation
 
-### Option 1: Install from PyPI (Recommended for CLI users)
+### Option 1: Install a release with pip
+
+The package is not on PyPI yet. Install the release from GitHub:
 
 ```bash
-pip install freecad-tools
+pip install git+https://github.com/ebirn/freecad_tools@v0.7.0
 ```
+
+Or download the wheel from the [v0.7.0 release](https://github.com/ebirn/freecad_tools/releases/tag/v0.7.0)
+and install it with `pip install <wheel file>`.
 
 This installs the `freecad-export` command:
 

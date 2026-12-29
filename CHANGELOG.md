@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- Optional `documents: [{source, bodies}]` on an export item: bodies from other FCStd files go into the same 3MF
+  file, after the bodies of `source`. The export and `--dry-run` fail with the item, document and body if a
+  document is missing or corrupt, a body is missing, or two exported bodies have the same Label.
+  TechDraw, screenshots and BOM use `source` only (#15).
+- README section "Consumer Integration Guide": ordered setup steps for a FreeCAD project repository, from a
+  local export to nightly and versioned releases, with pinning and upgrade steps (#45).
 - AGENTS.md section "Agents in consumer repositories": a guide for agents that use freecad_tools in
   another repository, with a block to copy into that repository's `AGENTS.md` (#46).
 
@@ -27,6 +33,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   workflow runs `tools/release_validator.py`, where `skip_if_no_freecad` is defined, which property type
   `set_body_property` takes, and that `keep_stl` needs `stl_output_dir`. A test checks that every README link
   and anchor resolves.
+- The caller workflows in `examples/workflows/` pin the reusable workflows to `@v0.7.0` and set
+  `container_image: ghcr.io/ebirn/freecad_tools:freecad-v0.7.0`. Before, they used `@main` and the
+  `freecad-latest` image. `examples/pre-commit-config.yaml.example` uses `rev: v0.7.0` (before: `v0.6.0`).
+- README "Installation" installs the release from GitHub (`pip install
+  git+https://github.com/ebirn/freecad_tools@v0.7.0` or the release wheel). The package is not on PyPI yet,
+  so `pip install freecad-tools` failed.
+
+### Fixed
+
+- `release.yml` keeps the notes of an existing GitHub release. Before, each run replaced them with generated
+  notes. It sets the generated notes only on a new release or a release with empty notes, and it still
+  replaces the assets.
+- `release.yml` reads the `release_tag` input from the environment and passes the repository to `gh`. Before,
+  the input was expanded into the script, and `gh` had no repository because the job has no checkout.
 
 ### Fixed
 

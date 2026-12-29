@@ -251,6 +251,59 @@ def test_pre_commit_example_rev_is_a_release_tag():
     assert rev in git_tags, f"rev {rev} is not a git tag"
 
 
+# --- consumer integration guide (#45) --------------------------------------
+
+
+def _guide():
+    match = re.search(r"^## Consumer Integration Guide\n(.*?)^## ", README, flags=re.S | re.M)
+    assert match, "README has no section '## Consumer Integration Guide'"
+    return match.group(1)
+
+
+def _github_slug(heading):
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def test_guide_files_exist():
+    names = re.findall(r"\b(?<!\.git/)((?:examples|tools|hooks|templates|macros)/[\w./-]+)", _guide())
+    names += re.findall(r"\]\(([\w./-]+\.\w+)\)", _guide())  # relative links: [text](file)
+    assert names
+    missing = sorted({n for n in names if not (ROOT / n).exists()})
+    assert not missing, f"guide names missing files: {missing}"
+
+
+def test_guide_export_options_exist():
+    help_text = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "export.py"), "--help"], capture_output=True, text=True, check=True
+    ).stdout
+    options = set(re.findall(r"--[a-z][\w-]*", help_text))
+    used = set()
+    for line in _guide().splitlines():
+        for command in re.findall(r"(?:freecad-export|export\.py)(?![\w-])[^`]*", line):
+            used |= set(re.findall(r"(?<!\w)--[a-z][\w-]*", command))
+    assert {"--doctor", "--dry-run", "--list-exports"} <= used
+    assert not sorted(used - options), f"guide names unknown options: {sorted(used - options)}"
+
+
+def test_guide_anchors_resolve():
+    slugs = {_github_slug(h) for h in re.findall(r"^#+ (.+)$", README, flags=re.M)}
+    anchors = set(re.findall(r"\]\(#([\w-]+)\)", _guide()))
+    assert anchors
+    assert not sorted(anchors - slugs), f"guide links to missing headings: {sorted(anchors - slugs)}"
+
+
+@pytest.mark.parametrize(
+    ("message", "source"),
+    [
+        ("Config validation passed. Run without --dry-run to perform export.", "fc_export.py"),
+        ("Result: OK", "doctor.py"),
+    ],
+)
+def test_guide_expected_output_is_real(message, source):
+    assert message in _guide()
+    assert message in (ROOT / "tools" / source).read_text(encoding="utf-8")
+
+
 # --- caller workflows ------------------------------------------------------
 
 INPUT_TYPES = {"boolean": bool, "string": str, "number": (int, float)}
@@ -301,6 +354,14 @@ def test_caller_uses_existing_inputs_and_permissions(path):
             )
         for key, value in CALLER_SPEC[path.name]["with"].items():
             assert (job.get("with") or {}).get(key) is value, f"{path.name}: {key} must be {value}"
+        ref = match.group(2)
+        if re.fullmatch(r"v\d+\.\d+\.\d+", ref):
+            # A release ref pins the image of the same release (README "Pinning")
+            image = (job.get("with") or {}).get("container_image")
+            assert image == f"ghcr.io/ebirn/freecad_tools:freecad-{ref}", f"{path.name}: container_image {image}"
+            assert ref not in TAGS_WITHOUT_IMAGE, f"{path.name}: no image exists for {ref}"
+            git_tags = _git_tags()
+            assert not git_tags or ref in git_tags, f"{path.name}: {ref} is not a git tag"
         missing = sorted(k for k, v in inputs.items() if v.get("required") and k not in (job.get("with") or {}))
         assert not missing, f"{path.name}: required inputs missing: {missing}"
         granted = job.get("permissions", top_permissions)
