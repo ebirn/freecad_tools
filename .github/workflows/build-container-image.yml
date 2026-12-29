@@ -105,6 +105,27 @@ jobs:
             type=raw,value=${{ matrix.latest_tag }},enable=${{ steps.ref.outputs.is_default }}
 
       - name: Build and push image
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ${{ matrix.target }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The registry of the base image sometimes answers "toomanyrequests" (#118). Try once more after a wait.
+      # An error in the Dockerfile fails the second try too, and then the job.
+      - name: Wait before the second try
+        if: steps.build.outcome == 'failure'
+        run: sleep 60
+
+      - name: Build and push image (second try)
+        if: steps.build.outcome == 'failure'
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           context: .

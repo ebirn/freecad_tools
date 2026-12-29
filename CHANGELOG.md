@@ -21,6 +21,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   that have a Git tag. Before, it could delete them after 7 days (#95).
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
   pinned `v0.8.2`.
+- The pre-commit hooks check the config against the schema, like `freecad-export`. An unknown key fails the hook.
+  Before, the hooks ignored it (#112). The check needs `jsonschema` in the `python3` on your `PATH`.
 
 ## [v0.9.0] - 2026-12-29
 

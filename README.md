@@ -103,8 +103,8 @@ For all config keys, see [`examples/config.yml`](examples/config.yml) and the
 
 ### Step 3: Export on each push
 
-The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML and `lib3mf`. The virtual environment of the clone has them: activate it with
-`source /path/to/freecad_tools/.venv/bin/activate`.
+The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML, `jsonschema` and `lib3mf`. The virtual
+environment of the clone has them: activate it with `source /path/to/freecad_tools/.venv/bin/activate`.
 
 1. Copy the hook config:
    `cp /path/to/freecad_tools/examples/pre-commit-config.yaml.example .pre-commit-config.yaml`.
@@ -1498,8 +1498,8 @@ sections can contain other keys. YAML reads a bare `on:` or `yes:` as `True`, so
 `rotation` and `position` values must be numbers without quotes. `position` needs three values, and the `axis`
 must not be `[0, 0, 0]`.
 
-The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid `rotation` or
-`position`, but they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
+The [Git hooks](#1-automatic-exports-with-git-hooks) make the same check, if the `python3` on your `PATH` has
+`jsonschema`. Without it, they log `Config schema check skipped` and continue.
 
 For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
 client), add this first line to `.freecad_tools/config.yml`:
@@ -1567,7 +1567,7 @@ The hook has `language: script`: it runs `hooks/freecad-export` with the `python
 pre-commit environment. It needs:
 
 - FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
-- PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
+- PyYAML, `jsonschema` and `lib3mf` for that `python3` (`pip install PyYAML jsonschema lib3mf==2.5.0`).
 - For TechDraw PDFs also `reportlab` and `pypdf` for that `python3`.
 
 ```bash
