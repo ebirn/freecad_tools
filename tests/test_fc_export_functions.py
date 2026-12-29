@@ -1395,6 +1395,41 @@ class TestExportWithoutTemplate:
         mock_3mf.assert_called_once()
         assert mock_3mf.call_args.args[3] is None
 
+    def test_missing_template_fails_the_export(self, tmp_path):
+        """Without its template the 3MF would slice with other settings and the run would stay green."""
+        source_path = tmp_path / "example.FCStd"
+        _write_stub_fcstd(source_path)
+        stale = tmp_path / "out.3mf"
+        stale.write_text("3mf of an earlier run", encoding="utf-8")
+        doc = MagicMock()
+        doc.Name = "Doc"
+        doc.FileName = str(source_path)
+        doc.Objects = []
+        item = {"name": "demo", "source": str(source_path), "output": str(stale), "bodies": ["Body"]}
+        item["template"] = str(tmp_path / "gone.3mf")
+
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=doc),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.export_bodies_to_3mf_with_template", return_value=True) as mock_3mf,
+            patch("fc_export.logger.error") as mock_error,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                fc_export.main()
+
+        mock_exit.assert_called_once_with(1)
+        mock_3mf.assert_not_called()
+        assert "Export item 'demo': template file does not exist" in _error_text(mock_error)
+        assert not stale.exists()
+
     def test_no_default_template(self, tmp_path):
         """A bundled default would put the settings of another printer into the 3MF (#99)."""
         assert fc_export.resolve_template_path(None) is None
@@ -2216,6 +2251,16 @@ class TestDryRunChecksNames:
         assert "TypoOne" in text and "one" in text
         assert "TypoTwo" in text and "two" in text
         assert "Good" in text  # available bodies listed
+
+    def test_missing_template_fails_the_dry_run(self, tmp_path):
+        src = self._source(tmp_path, "a.FCStd")
+        exports = [{"name": "one", "source": src, "bodies": ["Good"], "template": str(tmp_path / "gone.3mf")}]
+
+        mock_exit, mock_error = self._run_dry(exports, [_StubDoc([_StubObj("Body", "Good")], src)])
+
+        mock_exit.assert_called_once_with(1)
+        assert "Export item 'one': template file does not exist" in _error_text(mock_error)
+        assert "gone.3mf" in _error_text(mock_error)
 
     def test_checks_screenshot_techdraw_and_bom_names(self, tmp_path):
         src = self._source(tmp_path, "a.FCStd")

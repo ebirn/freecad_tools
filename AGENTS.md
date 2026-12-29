@@ -478,6 +478,7 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 | `body 'Cub' not found in '<file>'`, followed by `available bodies in '<file>': Cube (Body), Sphere (Body001)` | Use a name from the list. Each entry is `Label (Name)`. |
 | `body 'Origin' has no shape in '<file>'` | Name a body with a solid, not a helper object. |
 | `source file does not exist: <file>` | Correct `source`. It is relative to the project root. |
+| `template file does not exist: <file> (also not in .freecad_tools/)` | Correct `template`. It is relative to the project root. Without `template`, the 3MF has no slicer settings. |
 | `cannot open '<file>': the file is corrupt or not a readable FCStd file (not a complete zip archive)` | Restore the file from git, or ask the operator for a good copy. Do not repair it. |
 | `part 'Cube001' is 67.50 mm over the bed edge at X max (bed 5 x 5 mm)` | Change `position` or `rotation`, or correct `plate.size`. |
 | `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
@@ -501,8 +502,7 @@ bodies" list when a Label could also be a Name.
 3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
 4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
    change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`,
-   `Invalid rotation ...`. A missing template only logs `WARNING - Template '<file>' not found: the 3MF gets no
-   slicer settings`.
+   `Invalid rotation ...`.
 5. Run again with `-v` to see how each name resolved.
 
 ### Config, output root and schema
