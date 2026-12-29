@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The package is on PyPI: install it with `pip install freecad-tools`. Before, the README gave a
+  `pip install git+https://...` command.
+
+### Fixed
+
+- `release.yml` attaches the distributions to a new GitHub release in the call that creates it. Before, it
+  uploaded them after the release was published, which an immutable release refuses. A run on a release that
+  already has the distributions passes.
+
 ## [v0.8.0] - 2026-12-29
 
 ### Added

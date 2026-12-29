@@ -86,13 +86,27 @@ jobs:
             echo '```'
           } > release-notes.md
 
-          # Keep notes that a maintainer wrote: set the generated notes only on a new release or an empty body.
           if ! gh release view "$release_tag" >/dev/null 2>&1; then
-            gh release create "$release_tag" --title "$release_tag" --notes-file release-notes.md
-          elif [[ -z "$(gh release view "$release_tag" --json body --jq .body)" ]]; then
+            # One call: gh uploads the assets before it publishes. An immutable release refuses assets afterwards.
+            gh release create "$release_tag" dist/* --title "$release_tag" --notes-file release-notes.md
+            exit 0
+          fi
+
+          # Keep notes that a maintainer wrote: set the generated notes only on an empty body.
+          if [[ -z "$(gh release view "$release_tag" --json body --jq .body)" ]]; then
             gh release edit "$release_tag" --notes-file release-notes.md
           else
             echo "Release $release_tag already has notes; keeping them."
           fi
 
-          gh release upload "$release_tag" dist/* --clobber
+          # A run on a complete release must pass: an immutable release refuses every upload, also of the same file.
+          existing="$(gh release view "$release_tag" --json assets --jq '.assets[].name')"
+          missing=0
+          for asset in dist/*; do
+            grep -qxF "$(basename "$asset")" <<<"$existing" || missing=1
+          done
+          if [[ "$missing" == 0 ]]; then
+            echo "Release $release_tag already has all distributions; skipping the upload."
+          else
+            gh release upload "$release_tag" dist/* --clobber
+          fi

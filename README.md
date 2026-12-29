@@ -1798,14 +1798,9 @@ freecad_tools/
 
 ### Option 1: Install a release with pip
 
-The package is not on PyPI yet. Install the release from GitHub:
-
 ```bash
-pip install git+https://github.com/ebirn/freecad_tools@v0.7.0
+pip install freecad-tools
 ```
-
-Or download the wheel from the [v0.7.0 release](https://github.com/ebirn/freecad_tools/releases/tag/v0.7.0)
-and install it with `pip install <wheel file>`.
 
 This installs the `freecad-export` command:
 

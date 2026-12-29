@@ -777,7 +777,7 @@ class TestCleanupGuards:
 SELF_RELEASE = Path(__file__).parent.parent / ".github" / "workflows" / "release.yml"
 
 
-def _self_release(tmp_path, releases, event="push", release_tag=""):
+def _self_release(tmp_path, releases, event="push", release_tag="", extra=None):
     """Run the `run:` step of the github-release job against the fake gh, with dist/ already downloaded."""
     job = yaml.safe_load(SELF_RELEASE.read_text())["jobs"]["github-release"]
     step = next(s for s in job["steps"] if "run" in s)
@@ -786,7 +786,7 @@ def _self_release(tmp_path, releases, event="push", release_tag=""):
     (tmp_path / "gh-state.json").write_text(json.dumps({"tags": {}, "releases": releases}))
     (tmp_path / "gh-calls.log").write_text("")
     ref = "main" if event == "workflow_dispatch" else "v1.0.0"
-    env = _base_env(tmp_path, {"GITHUB_REF_NAME": ref, "GITHUB_EVENT_NAME": event})
+    env = _base_env(tmp_path, {"GITHUB_REF_NAME": ref, "GITHUB_EVENT_NAME": event, **(extra or {})})
     env.update({k: _expand(v, {"release_tag": release_tag}) for k, v in step.get("env", {}).items()})
     result = _run_script(step["run"], tmp_path, env)
     state = json.loads((tmp_path / "gh-state.json").read_text())
@@ -821,3 +821,27 @@ class TestSelfRelease:
 
         assert result.returncode == 0, result.stderr
         assert release["body"].startswith("# Release v1.0.0")
+
+    def test_new_immutable_release_gets_its_assets(self, tmp_path):
+        """An immutable release refuses assets after it is published, so they go in with the create call."""
+        result, release = _self_release(tmp_path, {}, extra={"FAKE_GH_IMMUTABLE": "1"})
+
+        assert result.returncode == 0, result.stderr
+        assert sorted(release["assets"]) == ["freecad_tools-1.0.0.tar.gz", "pypi-checksums.sha256"]
+
+    def test_rerun_on_a_complete_immutable_release_passes(self, tmp_path):
+        assets = ["freecad_tools-1.0.0.tar.gz", "pypi-checksums.sha256"]
+        published = {"prerelease": False, "assets": assets, "body": "Hand-written notes", "immutable": True}
+
+        result, release = _self_release(tmp_path, {"v1.0.0": published})
+
+        assert result.returncode == 0, result.stderr
+        assert release["assets"] == assets
+        assert release["body"] == "Hand-written notes"
+
+    def test_immutable_release_without_the_assets_fails(self, tmp_path):
+        published = {"prerelease": False, "assets": [], "body": "Hand-written notes", "immutable": True}
+
+        result, _ = _self_release(tmp_path, {"v1.0.0": published})
+
+        assert result.returncode != 0

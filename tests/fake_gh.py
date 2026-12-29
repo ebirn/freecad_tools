@@ -6,6 +6,7 @@ A release can also have "body" (its notes): `--notes-file` sets it, `view --json
 Call log ($FAKE_GH_LOG): one JSON list of arguments per line.
 $FAKE_GH_FAIL: a command prefix (for example "release upload") that exits 1 without changing state.
 $FAKE_GH_DROP_UPLOAD: an asset name that `release upload` reports as uploaded but does not store.
+A release with "immutable": true refuses `release upload`. $FAKE_GH_IMMUTABLE makes each created release immutable.
 Like the real gh, a positional argument that starts with "-" is an unknown flag unless it follows "--".
 """
 
@@ -88,7 +89,11 @@ def main(args):
     elif cmd[1] == "create":
         tag = pos[0]
         tags.setdefault(tag, _flag(args, "--target") or DEFAULT_BRANCH_SHA)
-        releases[tag] = {"prerelease": "--prerelease" in args, "assets": []}
+        # Like the real gh, `create <tag> <files>` uploads the files before it publishes the release.
+        assets = [_stored_name(Path(a).name) for a in pos[1:]]
+        releases[tag] = {"prerelease": "--prerelease" in args, "assets": assets}
+        if os.environ.get("FAKE_GH_IMMUTABLE"):
+            releases[tag]["immutable"] = True
         if "--notes-file" in args:
             releases[tag]["body"] = Path(_flag(args, "--notes-file")).read_text(encoding="utf-8")
     elif cmd[1] == "edit":
@@ -97,6 +102,9 @@ def main(args):
         if "--notes-file" in args:
             releases[pos[0]]["body"] = Path(_flag(args, "--notes-file")).read_text(encoding="utf-8")
     elif cmd[1] == "upload":
+        if releases[pos[0]].get("immutable"):
+            print("Cannot delete asset from an immutable release", file=sys.stderr)
+            return 1
         assets = releases[pos[0]]["assets"]
         for name in (_stored_name(Path(a).name) for a in pos[1:]):
             if name not in assets and name != os.environ.get("FAKE_GH_DROP_UPLOAD"):
