@@ -917,3 +917,78 @@ class TestMetadataWrittenTo3MF:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestTemplateSlicerSettings:
+    """The output 3MF keeps the slicer settings parts of the template (#99). Uses the real lib3mf."""
+
+    REPO = Path(__file__).parent.parent
+    TRIANGLE = [[(0, 0, 0), (10, 0, 0), (0, 10, 0)]]
+
+    @pytest.fixture(autouse=True)
+    def _restore_locale(self):
+        # The lib3mf writer sets LC_CTYPE to "C" (see TestMetadataWrittenTo3MF)
+        saved = locale.setlocale(locale.LC_CTYPE)
+        yield
+        locale.setlocale(locale.LC_CTYPE, saved)
+
+    def _export(self, tmp_path, template):
+        import zipfile
+
+        import lib3mf_utils
+
+        stl = tmp_path / "part.stl"
+        create_minimal_binary_stl(stl, self.TRIANGLE)
+        out = tmp_path / "out.3mf"
+        success, _ = lib3mf_utils.create_3mf_from_stls([("Part", str(stl))], str(out), template)
+        assert success is True
+        return zipfile.ZipFile(out)
+
+    @pytest.mark.parametrize(
+        "template",
+        ["templates/template_print_settings.3mf", "templates/default.3mf", "examples/default.3mf"],
+    )
+    def test_copies_prusa_config_from_template(self, tmp_path, template):
+        import zipfile
+
+        template_path = self.REPO / template
+        with self._export(tmp_path, str(template_path)) as out, zipfile.ZipFile(template_path) as tpl:
+            assert out.read("Metadata/Slic3r_PE.config") == tpl.read("Metadata/Slic3r_PE.config")
+            names = out.namelist()
+            # Parts that refer to the template's own objects stay out.
+            assert "Metadata/Slic3r_PE_model.config" not in names
+            assert "Metadata/thumbnail.png" not in names
+            assert "3D/3dmodel.model" in names
+
+    def test_copies_orca_project_settings(self, tmp_path):
+        import zipfile
+
+        template = tmp_path / "orca.3mf"
+        with zipfile.ZipFile(template, "w") as zf:
+            zf.writestr("Metadata/project_settings.config", '{"layer_height": "0.12"}')
+            zf.writestr("Metadata/model_settings.config", "<config/>")
+        with self._export(tmp_path, str(template)) as out:
+            assert out.read("Metadata/project_settings.config") == b'{"layer_height": "0.12"}'
+            assert "Metadata/model_settings.config" not in out.namelist()
+
+    def test_template_without_settings_part(self, tmp_path):
+        import zipfile
+
+        template = tmp_path / "plain.3mf"
+        with zipfile.ZipFile(template, "w") as zf:
+            zf.writestr("3D/3dmodel.model", "<model/>")
+        with self._export(tmp_path, str(template)) as out:
+            assert not [n for n in out.namelist() if n.startswith("Metadata/")]
+
+    def test_without_template_writes_valid_3mf(self, tmp_path):
+        import lib3mf_utils
+
+        with self._export(tmp_path, None) as out:
+            assert "3D/3dmodel.model" in out.namelist()
+        assert lib3mf_utils.validate_3mf_file(str(tmp_path / "out.3mf"))["is_valid"] is True
+
+    def test_unreadable_template_does_not_fail_export(self, tmp_path):
+        template = tmp_path / "broken.3mf"
+        template.write_text("not a zip file")
+        with self._export(tmp_path, str(template)) as out:
+            assert "3D/3dmodel.model" in out.namelist()

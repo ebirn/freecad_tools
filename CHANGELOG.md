@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The output 3MF contains the slicer settings of the template (`Metadata/Slic3r_PE.config`,
+  `Metadata/project_settings.config`). Before, the export dropped them and PrusaSlicer sliced the 3MF with its
+  default settings (#99).
+
 ## [v0.8.1] - 2026-12-29
 
 ### Changed

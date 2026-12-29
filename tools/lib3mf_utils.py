@@ -473,6 +473,35 @@ def add_metadata_to_model(model, metadata: dict | None = None) -> None:
             raise ValueError(f"3MF metadata key '{key}' rejected by lib3mf: {e}") from e
 
 
+# Print, printer and filament settings only. Parts that refer to the template's own objects
+# (Slic3r_PE_model.config, model_settings.config, thumbnails) would not match the new meshes.
+SLICER_SETTINGS_PARTS = ("Metadata/Slic3r_PE.config", "Metadata/project_settings.config")
+
+
+def copy_slicer_settings_from_template(template_path: str, output_path: str) -> list[str]:
+    """Append the slicer settings parts of the template 3MF to the output 3MF.
+
+    lib3mf writes only the core 3MF parts. Reads the template with zipfile, so it works also when lib3mf
+    cannot read the template. Returns the names of the copied parts.
+    """
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(template_path) as template:
+            parts = {name: template.read(name) for name in SLICER_SETTINGS_PARTS if name in template.namelist()}
+    except (OSError, zipfile.BadZipFile) as e:
+        logger.warning(f"Cannot read slicer settings from template {template_path}: {e}")
+        return []
+    if not parts:
+        logger.info(f"Template has no slicer settings part: {template_path}")
+        return []
+    with zipfile.ZipFile(output_path, "a", compression=zipfile.ZIP_DEFLATED) as output:
+        for name, data in parts.items():
+            output.writestr(name, data)
+    logger.info(f"Copied slicer settings from template: {', '.join(parts)}")
+    return list(parts)
+
+
 def create_3mf_from_stls(
     stl_files: list[tuple[str, str]],
     output_path: str,
@@ -580,6 +609,8 @@ def create_3mf_from_stls(
         logger.info(f"Writing 3MF to {output_path}")
         writer = model.QueryWriter("3mf")
         writer.WriteToFile(output_path)
+        if template_path:
+            copy_slicer_settings_from_template(template_path, output_path)
 
         # Get output file size
         output_file_size = Path(output_path).stat().st_size
