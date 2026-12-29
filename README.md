@@ -1746,6 +1746,10 @@ export:
 2. It adds your export metadata. For a key in both, the export value wins.
 3. The result contains the template metadata and the export metadata.
 
+The export also copies the slicer settings of the template into the output 3MF:
+`Metadata/Slic3r_PE.config` (PrusaSlicer) and `Metadata/project_settings.config` (OrcaSlicer). It does not copy
+parts that refer to the objects of the template, for example `Metadata/Slic3r_PE_model.config` or thumbnails.
+
 **Creating a Template**:
 1. Set up your printer settings in PrusaSlicer.
 2. Save the project as `template_print_settings.3mf`.

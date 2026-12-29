@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- The output 3MF contains the slicer settings of the template (`Metadata/Slic3r_PE.config`,
+  `Metadata/project_settings.config`). Before, the export dropped them and PrusaSlicer sliced the 3MF with its
+  default settings (#99).
+- An item without a template, or with a template that does not exist, gets a 3MF without slicer settings. The
+  tool no longer falls back to `examples/default.3mf`, which holds the settings of one printer (#99).
 - An export without a template writes the 3MF, with `rotation` and `position` applied. Before, a package
   installed with pip wrote only STL files and exited 1, because the default template is not in the wheel (#100).
 - A template that exists only in `.freecad_tools/` is found. Before, the lookup used the current directory, not

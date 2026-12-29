@@ -501,8 +501,8 @@ bodies" list when a Label could also be a Name.
 3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
 4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
    change the exit code: `Screenshot generation failed (non-fatal): ...`, `TechDraw PDF merge failed for <name>`,
-   `Invalid rotation ...`. A missing template only logs `INFO - Template '<file>' not found, using default:
-   .../default.3mf`.
+   `Invalid rotation ...`. A missing template only logs `WARNING - Template '<file>' not found: the 3MF gets no
+   slicer settings`.
 5. Run again with `-v` to see how each name resolved.
 
 ### Config, output root and schema
