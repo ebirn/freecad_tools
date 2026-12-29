@@ -537,6 +537,11 @@ def main():
 
         print(f"DEBUG: view.saveImage found: {hasattr(view, 'saveImage')}", file=sys.stderr)
 
+        # Imported here: fc_export.py also loads this file, and it needs no view helper
+        from screenshot_view import hide_overlays, show_only
+
+        hide_overlays(view)
+
         # Let FreeCAD process pending GUI events without starting nested event loops.
         _pump_events()
 
@@ -574,35 +579,6 @@ def main():
 
         images = []
 
-        def _set_visible(obj, visible: bool) -> None:
-            """Set object visibility in a way the 3D view respects."""
-            try:
-                if hasattr(obj, "ViewObject") and obj.ViewObject is not None and hasattr(obj.ViewObject, "Visibility"):
-                    obj.ViewObject.Visibility = bool(visible)
-                    return
-            except Exception:
-                pass
-
-        def _collect_renderables_for(obj):
-            """Return objects that need to be visible for obj to render.
-
-            For PartDesign::Body, the body container alone isn't sufficient if its
-            features were previously hidden. Include Tip/Group so the view has
-            actual shapes to draw.
-            """
-            renderables = [obj]
-            try:
-                if hasattr(obj, "TypeId") and obj.TypeId == "PartDesign::Body":
-                    tip = getattr(obj, "Tip", None)
-                    if tip:
-                        renderables.append(tip)
-                    group = getattr(obj, "Group", None)
-                    if group:
-                        renderables.extend(list(group))
-            except Exception:
-                pass
-            return renderables
-
         def _refresh_view() -> None:
             if hasattr(view, "fitAll"):
                 try:
@@ -621,18 +597,17 @@ def main():
                     pass
             _pump_events(200)
 
-        if composite:
-            # Show all target bodies, hide others.
-            # Important: if we hide everything (including a PartDesign body's features),
-            # making the body container visible again may still render nothing.
-            keep = set()
-            for body in target_bodies:
-                for r in _collect_renderables_for(body):
-                    keep.add(r)
-
-            for obj in all_objects:
-                _set_visible(obj, obj in keep)
+        errors = []
+        # One image set of all bodies together, or one per body
+        for group in [target_bodies] if composite else [[obj] for obj in target_bodies]:
+            error = show_only(doc, group)
+            if error:
+                errors.append(error)
+                continue
             _refresh_view()
+            name_part = "_and_".join(
+                "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in obj.Label or obj.Name) for obj in group
+            )
 
             for view_name in views:
                 _current_step["name"] = f"orient_{view_name}"
@@ -642,13 +617,6 @@ def main():
                 FreeCADGui.SendMsgToActiveView("ViewFit")
                 _refresh_view()
 
-                safe_names = [
-                    "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in obj.Label)
-                    if hasattr(obj, "Label") and obj.Label
-                    else obj.Name
-                    for obj in target_bodies
-                ]
-                name_part = "_and_".join(safe_names) if len(target_bodies) > 1 else safe_names[0]
                 filename = f"{name_part}_{view_name}.{fmt}"
                 filepath = os.path.join(output_dir, filename)
 
@@ -660,35 +628,8 @@ def main():
                 print(f"DEBUG: saveImage returned {ok}", file=sys.stderr)
                 _refresh_view()
                 images.append({"body": name_part, "view": view_name, "path": filepath})
-        else:
-            for obj in target_bodies:
-                for o in all_objects:
-                    _set_visible(o, False)
-                _set_visible(obj, True)
-                _refresh_view()
 
-                for view_name in views:
-                    _current_step["name"] = f"orient_{view_name}"
-                    view_method = getattr(view, VIEW_ORIENTATIONS[view_name], None)
-                    if view_method:
-                        view_method()
-                    FreeCADGui.SendMsgToActiveView("ViewFit")
-                    _refresh_view()
-
-                    name = obj.Label if hasattr(obj, "Label") and obj.Label else obj.Name
-                    safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in name)
-                    filename = f"{safe_name}_{view_name}.{fmt}"
-                    filepath = os.path.join(output_dir, filename)
-
-                    alpha = fmt.lower() == "png"
-                    alpha_arg = "true" if alpha else "false"
-                    _current_step["name"] = f"saveImage_{view_name}"
-                    ok = view.saveImage(filepath, resolution[0], resolution[1], alpha_arg)
-                    print(f"DEBUG: saveImage returned {ok}", file=sys.stderr)
-                    _refresh_view()
-                    images.append({"body": safe_name, "view": view_name, "path": filepath})
-
-        result = {"success": True, "images": images, "error": None}
+        result = {"success": not errors, "images": images, "error": "; ".join(errors) or None}
 
     except Exception as e:
         import traceback

@@ -6,6 +6,8 @@ import os
 import sys
 import time
 
+from screenshot_view import hide_overlays, show_only  # pylint: disable=import-error
+
 VIEW_ORIENTATIONS = {
     "isometric": "viewAxonometric",
     "front": "viewFront",
@@ -33,17 +35,6 @@ def _resolve_bodies(doc, body_specs):
                 resolved.append(obj)
                 break
     return resolved
-
-
-def _show_only(doc, targets):
-    """Show the targets and hide all other objects. A PartDesign body draws nothing while its Tip is hidden."""
-    shown = targets + [obj.Tip for obj in targets if getattr(obj, "Tip", None)]
-    for obj in doc.Objects:
-        try:
-            if getattr(obj, "ViewObject", None) is not None:
-                obj.ViewObject.Visibility = obj in shown
-        except Exception:
-            pass
 
 
 def _ensure_view(_freecad_gui, gui_doc):
@@ -163,6 +154,7 @@ def main():
                     "skipped": False,
                 }
             else:
+                hide_overlays(view)
                 targets = _resolve_bodies(doc, body_specs)
                 if not targets:
                     result["screenshots"] = {
@@ -174,9 +166,14 @@ def main():
                 else:
                     result["screenshots"]["skipped"] = False
                     image_rows = []
-                    if composite:
-                        _show_only(doc, targets)
-                        base_name = "_and_".join(_safe_name(getattr(obj, "Label", "") or obj.Name) for obj in targets)
+                    errors = []
+                    # One image set of all bodies together, or one per body
+                    for group in [targets] if composite else [[obj] for obj in targets]:
+                        error = show_only(doc, group)
+                        if error:
+                            errors.append(error)
+                            continue
+                        base_name = "_and_".join(_safe_name(getattr(obj, "Label", "") or obj.Name) for obj in group)
                         for view_name in views:
                             method = getattr(view, VIEW_ORIENTATIONS.get(view_name, ""), None)
                             if method:
@@ -187,25 +184,12 @@ def main():
                             alpha_arg = "true" if fmt.lower() == "png" else "false"
                             view.saveImage(filepath, resolution[0], resolution[1], alpha_arg)
                             image_rows.append({"body": base_name, "view": view_name, "path": filepath})
-                    else:
-                        for body in targets:
-                            _show_only(doc, [body])
-                            body_name = _safe_name(getattr(body, "Label", "") or body.Name)
-                            for view_name in views:
-                                method = getattr(view, VIEW_ORIENTATIONS.get(view_name, ""), None)
-                                if method:
-                                    method()
-                                view.fitAll()
-                                filename = f"{body_name}_{view_name}.{fmt}"
-                                filepath = os.path.join(output_dir, filename)
-                                alpha_arg = "true" if fmt.lower() == "png" else "false"
-                                view.saveImage(filepath, resolution[0], resolution[1], alpha_arg)
-                                image_rows.append({"body": body_name, "view": view_name, "path": filepath})
 
                     existing_images = [
                         row["path"] for row in image_rows if row.get("path") and os.path.exists(row["path"])
                     ]
                     result["screenshots"]["images"] = image_rows
+                    result["screenshots"]["error"] = "; ".join(errors) or None
                     result["artifacts"]["images"] = existing_images
                     result["screenshots"]["success"] = bool(existing_images)
             result["timing"]["screenshots_seconds"] = round(time.time() - screenshots_start, 3)

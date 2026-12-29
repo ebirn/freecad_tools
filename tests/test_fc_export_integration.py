@@ -730,11 +730,11 @@ class TestOutputRootEndToEnd:
                 "generated/prints/Drawing.3mf",
                 "generated/prints/Shots.3mf",
             ], mode
-            # The left part of the sphere is outside the navigation cube; an empty image is near white there (#109)
+            # An empty image is near white in the centre (#109)
             image = pytest.importorskip("PIL.Image").open(
                 tmp_path / mode / "generated" / "docs" / "images" / "Sphere_isometric.png"
             )
-            assert max(image.convert("RGB").getpixel((140, 180))) < 220, mode
+            assert max(image.convert("RGB").getpixel((200, 150))) < 220, mode
         assert set(glob.glob(pages_pattern)) == pages_before
 
     @skip_if_no_freecad
@@ -857,6 +857,47 @@ class TestOutputRootEndToEnd:
         assert metadata["Material"] == "PETG"
         assert metadata["GitCommitFull"] == commit.strip()
         assert metadata["GitBranch"] == "main"
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_screenshots_show_only_the_bodies(self, tmp_path, example_fcstd_file, mode):
+        """No navigation cube and no axis cross (#115); a link in a hidden assembly is drawn (#114)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        image_module = pytest.importorskip("PIL.Image")
+        # With techdraw, item mode renders in gui_batch_export.py, without it in body_screenshot.py
+        config = "export:\n" + "".join(
+            f"  - {{name: {name}, source: {example_fcstd_file}, bodies: [Cube, Body001], screenshot_source: export,\n"
+            f"     screenshots: {{enabled: true, output_dir: {name}, resolution: [400, 300], composite: false}}{extra}}}\n"
+            for name, extra in (("Shots", ""), ("Both", ", techdraw_source: all, techdraw: {output_dir: docs}"))
+        )
+        files = self._run_export(tmp_path, config, "--gui-session", mode, "--gui-only")
+        images = [f for f in files if f.endswith(".png")]
+        assert images == [f"{d}/{b}_isometric.png" for d in ("Both", "Shots") for b in ("Cube001", "Sphere")]
+        for name in images:
+            image = image_module.open(tmp_path / name).convert("RGB")
+            assert max(image.getpixel((200, 150))) < 220, name
+            # The bodies end left of x=330, the overlays do not. A background gradient is vertical, and Mesa dithers it.
+            for y in range(300):
+                extrema = image.crop((330, y, 400, y + 1)).getextrema()
+                assert max(high - low for low, high in extrema) <= 4, (name, y, extrema)
+
+    @skip_if_no_freecad
+    def test_screenshot_of_an_object_that_draws_nothing_fails_run(self, tmp_path, example_fcstd_file):
+        """The error names the item and the body; before, the run wrote an empty image and exited 0 (#114)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        config = (
+            "export:\n"
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Assembly], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: images}}\n"
+        )
+        result = self._run_export_process(tmp_path, config, "--gui-only")
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output[-2000:]
+        assert "Export item 'Shots': screenshot" in output
+        assert "body 'Assembly' (Assembly) draws nothing in the 3D view" in output
+        assert not (tmp_path / "images" / "Assembly_isometric.png").exists()
 
     @skip_if_no_freecad
     def test_run_mode_survives_two_techdraw_items_of_one_document(self, tmp_path, example_fcstd_file):
@@ -1330,6 +1371,96 @@ class TestMultiDocumentIntegration:
         assert code == 1
         assert "'Angles' not found in" in text and "example.FCStd" in text
         assert not (tmp_path / "Kit.3mf").exists()
+
+
+class TestInspectIntegration:
+    """Run tools/export.py --inspect on real documents (#88)."""
+
+    @staticmethod
+    def _run(cwd, *args):
+        repo_root = Path(__file__).parent.parent
+        venv_python = repo_root / ".venv" / "bin" / "python"
+        if not venv_python.exists():
+            pytest.skip(f"Project venv not found at {venv_python}")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        result = subprocess.run(
+            [str(venv_python), str(repo_root / "tools" / "export.py"), *args],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert [p.name for p in cwd.iterdir()] == ["fc_export.log"]
+        return result
+
+    @skip_if_no_freecad
+    def test_json_of_example(self, tmp_path, example_fcstd_file):
+        import FreeCAD
+
+        run = self._run(tmp_path, "--inspect", str(example_fcstd_file), "--json", "-v")
+        assert run.returncode == 0, run.stderr[-2000:]
+        result = json.loads(run.stdout)
+        objects = {o["name"]: o for o in result["objects"]}
+        assert objects["Body"]["label"] == "Cube" and objects["Body001"]["label"] == "Sphere"
+        assert not any(name.startswith(("Origin", "X_Axis", "XY_Plane")) for name in objects)
+
+        doc = FreeCAD.open(str(example_fcstd_file))
+        try:
+            for name in ("Body", "Body001"):
+                box = fc_export.plate_part_shapes(doc, [name])[0][1].BoundBox
+                assert objects[name]["bounding_box"] == {
+                    "min": pytest.approx([box.XMin, box.YMin, box.ZMin], abs=1e-6),
+                    "max": pytest.approx([box.XMax, box.YMax, box.ZMax], abs=1e-6),
+                }
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        exported = {a["identifier"]: a["exported"]["name"] for a in result["ambiguous"]}
+        assert exported["Sphere"] == "Sphere" and exported["Cube"] == "Cube"
+
+    @skip_if_no_freecad
+    def test_text_of_techdraw_example(self, tmp_path, examples_dir):
+        run = self._run(tmp_path, "--inspect", str(examples_dir / "example_techdraw.FCStd"))
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert "  DrawingViewLandscape (Page)\n  OtherViewsPortrait (Page001)\n" in run.stdout
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize(
+        ("source", "message"),
+        [
+            (str(TestCorruptFcstdIntegration.CORRUPT), "the file is corrupt or not a readable FCStd file"),
+            ("/nonexistent/a.FCStd", "source file does not exist: /nonexistent/a.FCStd"),
+        ],
+    )
+    def test_unreadable_file_fails(self, tmp_path, source, message):
+        run = self._run(tmp_path, "--inspect", source, "--json")
+        assert run.returncode == 1
+        assert run.stdout == ""
+        assert message in run.stderr
+
+    @skip_if_no_freecad
+    def test_export_warns_about_ambiguous_body(self, tmp_path, example_fcstd_file):
+        config = f"export:\n  - {{name: Ball, source: {example_fcstd_file}, body_source: config, bodies: [Sphere]}}\n"
+        run = TestOutputRootEndToEnd._run_export_process(tmp_path / "p", config)
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert "body 'Sphere' is ambiguous" in run.stderr
+        assert "Sphere001 (Sphere), not Sphere (Body001)" in run.stderr
+
+
+@skip_if_no_freecad
+@pytest.mark.parametrize("name", ["Assembly", "Bill_of_Materials"])
+def test_bom_assembly_finds_the_bom_by_the_assembly_or_its_own_name(name, examples_dir, tmp_path):
+    """FreeCAD objects have no Parent attribute, so a stub with one does not prove this."""
+    config = (
+        f"export:\n  - name: a\n    source: {examples_dir / 'example_techdraw.FCStd'}\n"
+        "    body_source: config\n    bodies: [Body]\n"
+        f"    bom: {{source: assembly, assembly: {name}, output: bom.csv}}\n"
+    )
+    run = TestOutputRootEndToEnd._run_export_process(tmp_path / "p", config)
+    assert run.returncode == 0, run.stderr[-2000:]
+    rows = next((tmp_path / "p").rglob("bom.csv")).read_text(encoding="utf-8").splitlines()
+    assert len(rows) > 1
 
 
 if __name__ == "__main__":

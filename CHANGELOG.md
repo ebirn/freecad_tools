@@ -10,6 +10,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - The Git tag `release` and the images `freecad-release` and `tools-release` follow the newest release. Use
   `@release` in `uses:` to get new versions without an edit. `release` moves away from `v0.5.0`, where it stayed
   before (#95).
+- `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
+  their bounding boxes and export properties, TechDraw pages, spreadsheets and assemblies. It needs no config (#88).
+- The export and `--dry-run` log a warning if a configured body name is the Name of one object and the Label of
+  another. The exported object and the exit code do not change. Before, there was no message (#88).
 
 ### Changed
 
@@ -31,6 +35,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   the merge failed for PrusaSlicer projects, because lib3mf cannot read them. It worked only for templates that
   lib3mf can read, for example a 3MF that `freecad-export` wrote. If you use such a template, add the entries that
   you need to `metadata` in the config (#92).
+
+### Fixed
+
+- `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
+  no name matched: the export wrote an empty BOM CSV. In v0.9.0, the name of an assembly failed with `not found`.
+- Screenshots show only the bodies and the background. Before, the FreeCAD navigation cube and the axis cross covered
+  a part of each image. The FreeCAD preferences do not change (#115).
+- A screenshot of a link or a body in a hidden assembly shows the part. Before, the image was empty and the run
+  exited 0 (#114).
+- If a body draws nothing in the 3D view, the run writes no screenshot of it, names the item and the body, and
+  exits 1. An example is a whole assembly as body. Before, the run wrote an empty image and exited 0 (#114).
+- A screenshot of a PartDesign body shows only its final shape. Before, an item without `techdraw` in
+  `--gui-session item` also showed the sketches of the body.
 
 ## [v0.9.0] - 2026-12-29
 
