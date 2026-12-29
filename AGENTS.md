@@ -354,8 +354,6 @@ New tasks use the "Development Task" issue template (`.github/ISSUE_TEMPLATE/tas
 | `.github/workflows/reusable-build-3mf-artifacts.yml` | reusable: build outputs in a consumer repository |
 | `.github/workflows/reusable-publish-release.yml` | reusable: publish a rolling `nightly` prerelease (`is_rolling_release: true`) or a versioned release (`false`) |
 
-`claude.yml`, `claude-code-review.yml` and `opencode.yml` run AI agents on comments and pull requests.
-
 The two reusable workflows are a consumer API:
 
 - Keep existing caller inputs backward compatible unless a breaking change is requested.
