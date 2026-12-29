@@ -1,0 +1,74 @@
+# Integration — FreeCAD integration tests and one real export in the freecad-latest image.
+# Audience: freecad_tools contributors and maintainers.
+# Trigger: push to any branch or tag, or manual dispatch.
+# FreeCAD comes from the image (built from main); the code under test comes from the checkout.
+# Not a job in ci.yml: build-container-image.yml runs only after a successful CI run, so a broken
+# image would fail CI and block the build that replaces it.
+
+name: Integration
+
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  freecad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/ebirn/freecad_tools:freecad-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Pull container image
+        run: docker pull --quiet "$IMAGE" || { sleep 30; docker pull --quiet "$IMAGE"; }
+
+      # PUID and PGID give the container user abc the ids of the runner user, who owns the checkout.
+      - name: Start container
+        run: |
+          docker run -d --name freecad \
+            -e PUID="$(id -u)" -e PGID="$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/project" "$IMAGE"
+          for _ in $(seq 1 45); do
+            if docker exec --user abc freecad sh -c \
+              "test \$(id -u) = $(id -u) && test -w /config && test -x /opt/freecad/usr/bin/freecadcmd"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs freecad
+          exit 1
+
+      # The venv uses FreeCAD's Python, so that freecadcmd can import pytest from it.
+      - name: Install make and the dev dependencies
+        run: |
+          docker exec freecad sh -c "apt-get update -qq && apt-get install -y -qq make"
+          docker exec --user abc --workdir /project -e VIRTUAL_ENV= freecad \
+            uv sync --extra dev --frozen --python /opt/freecad/usr/bin/python
+
+      # FreeCAD ignores PYTHONPATH and adds the site-packages of VIRTUAL_ENV.
+      - name: Run integration tests
+        run: |
+          docker exec --user abc --workdir /project \
+            -e VIRTUAL_ENV=/project/.venv \
+            -e FREECAD_CMD=/opt/freecad/usr/bin/freecadcmd \
+            -e FREECAD_TOOLS_REQUIRE_FREECAD=1 \
+            -e PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            freecad make test-integration PYTEST_FLAGS="'-v', '-rs'"
+
+      - name: Run the dry-run tests that need freecadcmd
+        run: |
+          docker exec --user abc --workdir /project freecad \
+            .venv/bin/python -m pytest tests/test_config_backward_compat.py -k TestDryRunCli -v -rs
+
+      - name: Validate the test config
+        run: |
+          docker exec --user abc --workdir /project freecad \
+            .venv/bin/python tools/export.py tests/export_test_config.yml --dry-run
+
+      - name: Export basic_export
+        run: |
+          docker exec --user abc --workdir /project freecad \
+            .venv/bin/python tools/export.py tests/export_test_config.yml --name basic_export
+          unzip -l test_output/basic_export.3mf 3D/3dmodel.model
