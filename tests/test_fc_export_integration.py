@@ -747,6 +747,43 @@ class TestOutputRootEndToEnd:
         assert "BadBom: BOM CSV" in output
 
     @skip_if_no_freecad
+    @pytest.mark.parametrize(
+        "section, stale, message",
+        [
+            ("bom: {source: spreadsheet, spreadsheet_name: Nope}", "docs/Bad_bom.csv", "bom.spreadsheet_name 'Nope'"),
+            ("bom: {source: assembly, assembly: Nope}", "docs/Bad_bom.csv", "bom.assembly 'Nope'"),
+            ("techdraw_source: config, techdraw: {pages: [Nope]}", "docs/Bad.pdf", "techdraw.pages 'Nope'"),
+            (
+                "screenshot_source: config, screenshots: {enabled: true, bodies: [Nope]}",
+                "prints/images/Nope_isometric.png",
+                "screenshots.bodies 'Nope'",
+            ),
+        ],
+    )
+    def test_wrong_name_fails_export_like_dry_run(self, tmp_path, example_fcstd_file, section, stale, message):
+        """A wrong output name fails the run with the dry-run message; later items still export (#93)."""
+        config = (
+            "export:\n"
+            f"  - {{name: Bad, source: {example_fcstd_file}, body_source: config, bodies: [Body], {section}}}\n"
+            f"  - {{name: Good, source: {example_fcstd_file}, body_source: config, bodies: [Body]}}\n"
+        )
+        (tmp_path / stale).parent.mkdir(parents=True)
+        (tmp_path / stale).write_text("from an earlier run", encoding="utf-8")
+
+        def error_line(*args):
+            result = self._run_export_process(tmp_path, config, *args)
+            output = result.stdout + result.stderr
+            assert result.returncode == 1, output[-2000:]
+            prefix = f"Export item 'Bad': {message} not found"
+            return next(line for line in output.splitlines() if prefix in line)
+
+        dry_run_line = error_line("--dry-run")
+        assert (tmp_path / stale).exists()
+        assert error_line() == dry_run_line
+        assert not (tmp_path / stale).exists()
+        assert (tmp_path / "prints" / "Good.3mf").exists()
+
+    @skip_if_no_freecad
     @pytest.mark.parametrize("mode", ["item", "run"])
     def test_gui_process_without_result_file_fails_run(self, tmp_path, example_fcstd_file, mode):
         """A GUI process that exits without a result file (as after a crash) fails the run in both modes (#51)."""

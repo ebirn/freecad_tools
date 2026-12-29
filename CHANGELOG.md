@@ -9,6 +9,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.8.2`. Before, they
   pinned `v0.7.0`.
+- A wrong name in `bom.spreadsheet_name`, `bom.assembly`, `techdraw.pages` or `screenshots.bodies` fails the
+  export with the error of `--dry-run`, and that output is not written. The other items are still exported.
+  Before, the export wrote an empty BOM CSV, or a PDF without the page, and exited 0 (#93).
+- `--dry-run` accepts a wrong `bom.assembly` with `bom.source: auto` if another source gives rows, as the export
+  does. Before, it failed (#93).
+
+### Fixed
+
+- `screenshots.bodies` selects the bodies in the screenshot. Before, `--gui-session item` ignored the list and
+  rendered the export bodies (#93).
+- `screenshots.enabled: false` disables the screenshots in every mode. Before, `--gui-session run` and items with
+  `techdraw` rendered them (#93).
 
 ## [v0.8.2] - 2026-12-29
 

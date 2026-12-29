@@ -191,6 +191,14 @@ class TestBuildScreenshotConfig:
         assert result["views"] == ["isometric", "front"]
         assert "output_dir" in result
 
+    def test_screenshots_bodies_win_over_export_bodies(self):
+        """The resolved screenshots.bodies are rendered, not the bodies of the 3MF (#93)."""
+        from body_screenshot import build_screenshot_config
+
+        result = build_screenshot_config({"bodies": ["Exported"]}, {"bodies": ["Shown"]})
+
+        assert result["bodies"] == ["Shown"]
+
     def test_build_screenshot_config_with_absolute_paths(self):
         """Output dir should be resolved to absolute path."""
         from body_screenshot import build_screenshot_config

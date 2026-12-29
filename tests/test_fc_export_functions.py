@@ -3322,3 +3322,125 @@ class TestMissingOutputsFailRun:
         assert heading in headings
         other = "Export Failed" if pdf_ok else "Export Completed Successfully"
         assert other not in headings
+
+
+class TestWrongNamesFailExport:
+    """A wrong bom, techdraw or screenshots name fails the real export with the message of the dry run (#93)."""
+
+    SHEET = {"bom": {"source": "spreadsheet", "spreadsheet_name": "Nope"}}
+    ASSEMBLY = {"bom": {"source": "assembly", "assembly": "Nope"}}
+    PAGE = {"techdraw_source": "config", "techdraw": {"pages": ["Page", "Nope"]}}
+    SHOT = {
+        "screenshot_source": "config",
+        "screenshots": {"enabled": True, "bodies": ["Good", "Nope"], "views": ["front"], "composite": False},
+    }
+
+    def _item(self, tmp_path, name, extra):
+        item = {
+            "name": name,
+            "bodies": ["Good"],
+            "output": str(tmp_path / f"{name}.3mf"),
+            **json.loads(json.dumps(extra)),
+        }
+        if "bom" in item:
+            item["bom"]["output"] = str(tmp_path / f"{name}.csv")
+        for section in ("techdraw", "screenshots"):
+            if section in item:
+                item[section]["output_dir"] = str(tmp_path)
+        return item
+
+    def _doc(self, tmp_path):
+        objects = [
+            _StubObj("Body", "Good"),
+            _StubObj("Page", type_id="TechDraw::DrawPage"),
+            _StubObj("BOM", type_id="Spreadsheet::Sheet"),
+        ]
+        return _StubDoc(objects, str(tmp_path / "example.FCStd"))
+
+    def _export(self, tmp_path, items, mode="item", **patches):
+        docs = [self._doc(tmp_path) for _ in items]
+        return TestMissingOutputsFailRun()._run_main(
+            tmp_path, items, session_mode=mode, **{"fc_export.FreeCAD.open": {"side_effect": docs}, **patches}
+        )
+
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    @pytest.mark.parametrize(
+        "extra, stale, message",
+        [
+            (SHEET, "one.csv", "bom.spreadsheet_name 'Nope' not found"),
+            (ASSEMBLY, "one.csv", "bom.assembly 'Nope' not found"),
+            (PAGE, "one.pdf", "techdraw.pages 'Nope' not found"),
+            (SHOT, "Good_front.png", "screenshots.bodies 'Nope' not found"),
+        ],
+    )
+    def test_wrong_name_fails_like_the_dry_run(self, tmp_path, mode, extra, stale, message):
+        (tmp_path / stale).write_text("from an earlier run", encoding="utf-8")
+        item = self._item(tmp_path, "one", extra)
+        good = self._item(tmp_path, "two", {"bom": {"source": "parts"}})
+
+        mock_gui = MagicMock(return_value={})
+        mock_exit, text = self._export(
+            tmp_path,
+            [item, good],
+            mode,
+            **{
+                "fc_export.extract_bom_from_parts": {"return_value": [{"label": "A", "quantity": 1}]},
+                "fc_export._find_freecad_gui_binary": {"new": mock_gui},
+            },
+        )
+
+        mock_exit.assert_called_once_with(1)
+        source = str(tmp_path / "example.FCStd")
+        line = next(line for line in text.splitlines() if message in line)
+        assert line.startswith("Export item 'one': ") and line.endswith(f" in '{source}'")
+        assert not (tmp_path / stale).exists()
+        mock_gui.assert_not_called()  # no GUI work for the output with the wrong name
+        assert (tmp_path / "two.csv").exists()  # the later item is still exported
+
+        _, dry_error = TestDryRunChecksNames()._run_dry([item], [self._doc(tmp_path)])
+        assert line in _error_text(dry_error).splitlines()
+
+    def test_only_the_bom_with_the_wrong_name_is_missing(self, tmp_path):
+        item = self._item(tmp_path, "one", {})
+        item["bom"] = [
+            {"source": "spreadsheet", "spreadsheet_name": "Nope", "output": str(tmp_path / "bad.csv")},
+            {"source": "parts", "output": str(tmp_path / "good.csv")},
+        ]
+        mock_exit, _ = self._export(
+            tmp_path, [item], **{"fc_export.extract_bom_from_parts": {"return_value": [{"label": "A", "quantity": 1}]}}
+        )
+        mock_exit.assert_called_once_with(1)
+        assert not (tmp_path / "bad.csv").exists() and (tmp_path / "good.csv").exists()
+
+    @pytest.mark.parametrize("key", ["assembly", "spreadsheet_name"])
+    @pytest.mark.parametrize("rows, code", [([{"label": "A", "quantity": 1}], 0), ([], 1)])
+    def test_auto_bom_fails_only_if_no_source_gives_rows(self, tmp_path, key, rows, code):
+        item = self._item(tmp_path, "one", {"bom": {"source": "auto", key: "Nope"}})
+        with patch("fc_export.extract_bom_from_parts", return_value=rows):
+            mock_exit, _ = TestDryRunChecksNames()._run_dry(
+                [{**item, "source": self._source(tmp_path)}], [self._doc(tmp_path)]
+            )
+            mock_exit.assert_called_once_with(code)
+        mock_exit, text = self._export(tmp_path, [item], **{"fc_export.extract_bom_from_parts": {"return_value": rows}})
+        mock_exit.assert_called_once_with(code)
+        assert (f"bom.{key} 'Nope' not found" in text) == bool(code)
+        assert (tmp_path / "one.csv").exists() != bool(code)
+
+    def _source(self, tmp_path):
+        _write_stub_fcstd(tmp_path / "example.FCStd")
+        return str(tmp_path / "example.FCStd")
+
+    def test_screenshots_only_run_ignores_bom_and_techdraw_names(self, tmp_path):
+        """The run writes no BOM and no PDF, so their names do not fail it and their files stay."""
+        (tmp_path / "one.csv").write_text("from an earlier run", encoding="utf-8")
+        item = self._item(tmp_path, "one", {**self.SHEET, **self.PAGE})
+        result = fc_export.drop_outputs_with_wrong_names(
+            self._doc(tmp_path), {**item, "source": "x"}, str(tmp_path), [], screenshots_only=True
+        )
+        assert result["bom"] == item["bom"] and fc_export.missing_outputs == []
+        assert (tmp_path / "one.csv").exists()
+
+    def test_disabled_screenshots_are_not_checked(self, tmp_path):
+        item = self._item(tmp_path, "one", self.SHOT)
+        item["screenshots"]["enabled"] = False
+        assert fc_export.output_name_problems(self._doc(tmp_path), item) == []
