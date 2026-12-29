@@ -135,8 +135,8 @@ tools/fc_export.py
 tools/lib3mf_utils.py
    - parses the STL files, removes duplicate vertices (rounded to 4 decimals)
    - writes the 3MF with the lib3mf bindings (create_3mf_from_stls)
-   - merges template metadata (printer and profile settings) and the git metadata that fc_export.py
-     collects with tools/git_utils.py
+   - writes the config metadata and the git metadata that fc_export.py collects with tools/git_utils.py
+   - copies the slicer settings parts of the template with zipfile (copy_slicer_settings_from_template)
 ```
 
 TechDraw PDF export and screenshots need the FreeCAD GUI binary, not freecadcmd. It runs headless with
@@ -159,7 +159,7 @@ an earlier run.
 |------|---------|
 | `tools/export.py` | CLI entry, config discovery, schema check, `--doctor`, `--batch`, `--printables` |
 | `tools/fc_export.py` (about 3500 lines) | FreeCAD-side logic: config loading (`load_config()`), body resolution, transforms, plate check, STL export, `body_source` modes, slicer, TechDraw, screenshots, BOM extraction |
-| `tools/lib3mf_utils.py` | STL to 3MF, metadata and template merging |
+| `tools/lib3mf_utils.py` | STL to 3MF, metadata, slicer settings of the template |
 | `tools/config.schema.json` | JSON Schema for the config file, shipped in the wheel |
 | `tools/binary_discovery.py` | search paths and overrides for freecadcmd, the GUI binary and slicers (stdlib only) |
 | `tools/doctor.py` | `--doctor` checks |
