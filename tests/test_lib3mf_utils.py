@@ -313,107 +313,6 @@ class TestCreateFromJsonConfig:
         assert success is False  # Fails because STL doesn't exist, but JSON was valid
 
 
-class TestMetadataFunctions:
-    """Tests for metadata reading and merging functions."""
-
-    def test_read_metadata_from_nonexistent_file(self):
-        """Should return None for nonexistent template file."""
-        # Given
-        import lib3mf_utils
-
-        # When
-        result = lib3mf_utils.read_metadata_from_3mf("/nonexistent/template.3mf")
-
-        # Then
-        assert result is None
-
-    def test_merge_metadata_export_precedence(self):
-        """Should use export metadata over template metadata."""
-        # Given
-        import lib3mf_utils
-
-        template_meta = {"Title": "Template Title", "Version": "1.0"}
-        export_meta = {"Title": "Export Title", "Author": "John Doe"}
-
-        # When
-        result = lib3mf_utils.merge_metadata(template_meta, export_meta, precedence="export")
-
-        # Then
-        assert result["Title"] == "Export Title"  # Export overrides template
-        assert result["Author"] == "John Doe"  # Export provides new value
-        assert result["Version"] == "1.0"  # Template provides default
-
-    def test_merge_metadata_template_precedence(self):
-        """Should use template metadata over export metadata."""
-        # Given
-        import lib3mf_utils
-
-        template_meta = {"Title": "Template Title", "Version": "1.0"}
-        export_meta = {"Title": "Export Title", "Author": "John Doe"}
-
-        # When
-        result = lib3mf_utils.merge_metadata(template_meta, export_meta, precedence="template")
-
-        # Then
-        assert result["Title"] == "Template Title"  # Template overrides export
-        assert result["Author"] == "John Doe"  # Export provides new value
-        assert result["Version"] == "1.0"  # Template provides value
-
-    def test_merge_metadata_merge_mode(self):
-        """Should combine all metadata in merge mode."""
-        # Given
-        import lib3mf_utils
-
-        template_meta = {"Title": "Template Title", "Version": "1.0"}
-        export_meta = {"Title": "Export Title", "Author": "John Doe"}
-
-        # When
-        result = lib3mf_utils.merge_metadata(template_meta, export_meta, precedence="merge")
-
-        # Then
-        # In merge mode, export should still take precedence for conflicts
-        assert result["Title"] == "Export Title"
-        assert result["Author"] == "John Doe"
-        assert result["Version"] == "1.0"
-
-    def test_merge_metadata_with_none_template(self):
-        """Should handle None template metadata."""
-        # Given
-        import lib3mf_utils
-
-        export_meta = {"Title": "Export Title", "Author": "John Doe"}
-
-        # When
-        result = lib3mf_utils.merge_metadata(None, export_meta, precedence="export")
-
-        # Then
-        assert result == export_meta
-
-    def test_merge_metadata_with_none_export(self):
-        """Should handle None export metadata."""
-        # Given
-        import lib3mf_utils
-
-        template_meta = {"Title": "Template Title", "Version": "1.0"}
-
-        # When
-        result = lib3mf_utils.merge_metadata(template_meta, None, precedence="export")
-
-        # Then
-        assert result == template_meta
-
-    def test_merge_metadata_with_both_none(self):
-        """Should return empty dict when both are None."""
-        # Given
-        import lib3mf_utils
-
-        # When
-        result = lib3mf_utils.merge_metadata(None, None, precedence="export")
-
-        # Then
-        assert result == {}
-
-
 class TestSTLCreation:
     """Tests for STL file creation helper."""
 
@@ -932,7 +831,7 @@ class TestTemplateSlicerSettings:
         yield
         locale.setlocale(locale.LC_CTYPE, saved)
 
-    def _export(self, tmp_path, template):
+    def _export(self, tmp_path, template, metadata=None):
         import zipfile
 
         import lib3mf_utils
@@ -940,7 +839,7 @@ class TestTemplateSlicerSettings:
         stl = tmp_path / "part.stl"
         create_minimal_binary_stl(stl, self.TRIANGLE)
         out = tmp_path / "out.3mf"
-        success, _ = lib3mf_utils.create_3mf_from_stls([("Part", str(stl))], str(out), template)
+        success, _ = lib3mf_utils.create_3mf_from_stls([("Part", str(stl))], str(out), template, metadata)
         assert success is True
         return zipfile.ZipFile(out)
 
@@ -959,6 +858,20 @@ class TestTemplateSlicerSettings:
             assert "Metadata/Slic3r_PE_model.config" not in names
             assert "Metadata/thumbnail.png" not in names
             assert "3D/3dmodel.model" in names
+
+    def test_template_metadata_entries_are_not_copied(self, tmp_path, caplog):
+        """The output has the config metadata only, also if lib3mf can read the template (#92)."""
+        with self._export(tmp_path, None, {"Title": "Template", "Designer": "Template designer"}):
+            template = (tmp_path / "out.3mf").rename(tmp_path / "template.3mf")
+        with self._export(tmp_path, str(template), {"Title": "Config title", "GitCommit": "abc1234"}) as out:
+            model = out.read("3D/3dmodel.model").decode()
+        assert "Config title" in model
+        assert "abc1234" in model
+        assert "Template designer" not in model
+
+        caplog.clear()
+        self._export(tmp_path, str(self.REPO / "templates/default.3mf")).close()
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
     def test_copies_orca_project_settings(self, tmp_path):
         import zipfile

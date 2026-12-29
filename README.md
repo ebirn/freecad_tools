@@ -103,8 +103,8 @@ For all config keys, see [`examples/config.yml`](examples/config.yml) and the
 
 ### Step 3: Export on each push
 
-The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML and `lib3mf`. The virtual environment of the clone has them: activate it with
-`source /path/to/freecad_tools/.venv/bin/activate`.
+The hooks run with the `python3` on your `PATH`. That `python3` needs PyYAML, `jsonschema` and `lib3mf`. The virtual
+environment of the clone has them: activate it with `source /path/to/freecad_tools/.venv/bin/activate`.
 
 1. Copy the hook config:
    `cp /path/to/freecad_tools/examples/pre-commit-config.yaml.example .pre-commit-config.yaml`.
@@ -232,6 +232,8 @@ python3 tools/export.py --batch batch.yml --jobs 2 --continue-on-error
 # Check the environment (FreeCAD, lib3mf, slicers, config) without exporting
 python3 tools/export.py --doctor
 python3 tools/export.py --doctor --json --config path/to/config.yml
+# List the bodies, pages, spreadsheets and assemblies of a document (see "Inspect a Document")
+python3 tools/export.py --inspect path/to/part.FCStd
 # Package existing outputs for a manual Printables upload (see "Printables Upload Package")
 python3 tools/export.py path/to/config.yml --printables
 
@@ -257,7 +259,8 @@ python3 tools/export.py --help
 | `--jobs N` | `-j N` | Batch mode: run up to N jobs in parallel (default: 1) |
 | `--continue-on-error` | | Batch mode: keep running remaining jobs after a job fails |
 | `--doctor` | | Check the environment and exit (no export). See [Diagnosing setup issues](#diagnosing-setup-issues) |
-| `--json` | | With `--doctor`: print the report as JSON |
+| `--inspect FILE` | | List the names in a `.FCStd` file that a config can use, without export. See [Inspect a Document](#inspect-a-document) |
+| `--json` | | With `--doctor` or `--inspect`: print the result as JSON |
 | `--printables` | | Build the Printables upload package from existing outputs, skip export |
 | `--help` | `-h` | Show usage information |
 
@@ -285,6 +288,49 @@ just export-list
 just export-item <name>
 just gcode-bounds test_output/gcode/<file>.gcode
 ```
+
+### Inspect a Document
+
+`--inspect` lists the objects of one `.FCStd` file that a config can name. It needs no config and no FreeCAD GUI. It
+writes no file except `fc_export.log`. A relative path resolves against the current directory.
+
+```bash
+freecad-export --inspect examples/example.FCStd
+freecad-export --inspect examples/example.FCStd --json
+```
+
+The text output has one line per object, as `Label (Name)`. This is a part of it:
+
+```text
+Objects with a shape (bodies, screenshots.bodies), bounding box in mm:
+  Cube (Body): PartDesign::Body, X 94.00 to 144.00, Y 0.00 to 50.00, Z 0.00 to 50.00
+  Sphere (Body001): PartDesign::Body, X -50.00 to 50.00, Y -50.00 to 50.00, Z -50.00 to 50.00
+
+TechDraw pages (techdraw.pages):
+  My Drawing (Page)
+
+Ambiguous body names (the Name of one object, the Label of another):
+  'Sphere': uses Sphere001 (Sphere), not Sphere (Body001)
+```
+
+- The bounding box is the one that the [plate check](#2-export-with-orientation) uses for a body without
+  `rotation` and `position`.
+- The list has no sketches, points, axes, origin planes or datum planes, because the export cannot write them.
+- `ExportTo3MF`, `ExportCount` and `ExportRotation` are shown if the object has them.
+- An ambiguous name is the Name of one object and the Label of another. The export uses the object with that Name.
+  To export the other object, use its Name.
+
+With `--json`, stdout is one JSON object. Log lines go to stderr.
+
+| Key | Content |
+|-----|---------|
+| `file` | Absolute path of the document |
+| `units` | `length` is `mm`, `angle` is `deg` |
+| `objects` | Objects with a shape: `name`, `label`, `type_id`, `bounding_box` (`min` and `max` as `[x, y, z]`). If set: `ExportTo3MF`, `ExportCount`, `ExportRotation` (`axis` and `angle`, as in `rotation` of the config) |
+| `techdraw_pages`, `spreadsheets`, `assemblies` | `name` and `label` of each object |
+| `ambiguous` | `identifier`, `exported` (the object that the export uses) and `others` (the objects with that Label) |
+
+If the file is missing or corrupt, the command logs the error, prints nothing on stdout and exits 1.
 
 ### Container Image Workflow
 
@@ -1477,8 +1523,8 @@ sections can contain other keys. YAML reads a bare `on:` or `yes:` as `True`, so
 `rotation` and `position` values must be numbers without quotes. `position` needs three values, and the `axis`
 must not be `[0, 0, 0]`.
 
-The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid `rotation` or
-`position`, but they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
+The [Git hooks](#1-automatic-exports-with-git-hooks) make the same check, if the `python3` on your `PATH` has
+`jsonschema`. Without it, they log `Config schema check skipped` and continue.
 
 For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
 client), add this first line to `.freecad_tools/config.yml`:
@@ -1546,7 +1592,7 @@ The hook has `language: script`: it runs `hooks/freecad-export` with the `python
 pre-commit environment. It needs:
 
 - FreeCAD installed locally (`freecadcmd` in a standard location or on `PATH`).
-- PyYAML and `lib3mf` for that `python3` (`pip install PyYAML lib3mf==2.5.0`).
+- PyYAML, `jsonschema` and `lib3mf` for that `python3` (`pip install PyYAML jsonschema lib3mf==2.5.0`).
 - For TechDraw PDFs also `reportlab` and `pypdf` for that `python3`.
 
 ```bash
@@ -1737,9 +1783,9 @@ available variables, and a preview that updates as you type. With the config abo
 engraves `MyAntenna v2.1`, and `Made {date}` engraves text such as `Made 2026-07-06`. An unknown `{variable}`
 stays in the text as it is (`{typo}` stays `{typo}`) and gives no error.
 
-### 5. Template Metadata Merging
+### 5. Template Slicer Settings
 
-If the config sets both `template` and `metadata`, the export merges them:
+Set `template` to keep the slicer settings of a 3MF file:
 
 ```yaml
 export:
@@ -1753,14 +1799,11 @@ export:
       QualityLevel: "Draft"
 ```
 
-**How merging works**:
-1. The export reads the metadata of the template 3MF (for example `PrinterName`, `MaterialProfile`).
-2. It adds your export metadata. For a key in both, the export value wins.
-3. The result contains the template metadata and the export metadata.
-
-The export also copies the slicer settings of the template into the output 3MF:
+The export copies the slicer settings of the template into the output 3MF:
 `Metadata/Slic3r_PE.config` (PrusaSlicer) and `Metadata/project_settings.config` (OrcaSlicer). It does not copy
 parts that refer to the objects of the template, for example `Metadata/Slic3r_PE_model.config` or thumbnails.
+It does not copy the 3MF metadata entries of the template, for example the title. The output 3MF contains the
+`metadata` of the config and the git metadata.
 
 The export looks for the template at the given path, then in `.freecad_tools/`. If the file does not exist, the
 item fails in the export and in `--dry-run`. An item without `template` gets a 3MF without slicer settings.
@@ -1982,8 +2025,15 @@ shape) counts as "no shape". The export exits with a non-zero code and writes no
 also removes a 3MF file of that item from an earlier run. The log then lists the available bodies as
 `Label (Name)`. `--dry-run` reports every wrong name of all items in one run.
 
-**Solution**: use the Name or the Label from the list of available bodies. The export matches the Name first,
-then the Label. In FreeCAD, select the body in the tree and read "Label" and "Name" in the Property view.
+**Solution**: use the Name or the Label from the list of available bodies, or run
+[`--inspect`](#inspect-a-document). The export matches the Name first, then the Label. In FreeCAD, select the body in
+the tree and read "Label" and "Name" in the Property view.
+
+### "body ... is ambiguous" warning
+
+The configured name is the Name of one object and the Label of another. The export uses the object with that Name.
+The warning names both objects as `Label (Name)` and does not change the exit code. To export the other object, use
+its Name.
 
 ### "bom.spreadsheet_name ... not found" error
 
@@ -2101,7 +2151,7 @@ FreeCAD 3MF Export.......................................................Passed
    - Write down the rotation angles.
    - Use them in the config.
 
-5. **Keep a template 3MF**: see [5. Template Metadata Merging](#5-template-metadata-merging).
+5. **Keep a template 3MF**: see [5. Template Slicer Settings](#5-template-slicer-settings).
 
 ---
 

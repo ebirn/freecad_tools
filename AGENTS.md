@@ -103,11 +103,14 @@ CLI: `python3 tools/export.py [config_file] [options]`, installed as `freecad-ex
 - `--name X`, `--list-exports`, `--gui-only`, `--screenshots-only`, `--gui-session item|run`,
   `--output-root PATH`, `-v`.
 - `--doctor [--json]`: check Python, freecadcmd, the FreeCAD GUI binary, lib3mf, slicers and the config.
+- `--inspect FILE.FCStd [--json]`: list the bodies, TechDraw pages, spreadsheets and assemblies of a document. Needs
+  no config. `export.py` passes the file in `FREECAD_TOOLS_INSPECT`, `fc_export.py` writes the result to a temporary
+  JSON file (`FREECAD_TOOLS_INSPECT_RESULT`), and `export.py` prints it.
 - `--batch FILE [--jobs N] [--continue-on-error]`: run several configs as one queue.
 - `--printables`: build the Printables upload package from existing outputs.
 
-User documentation of each mode: README.md "Command-Line Interface", "Batch Runs", "Printables Upload
-Package", "Output Root Override", "Diagnosing setup issues".
+User documentation of each mode: README.md "Command-Line Interface", "Inspect a Document", "Batch Runs",
+"Printables Upload Package", "Output Root Override", "Diagnosing setup issues".
 
 ### Release validation
 
@@ -135,8 +138,8 @@ tools/fc_export.py
 tools/lib3mf_utils.py
    - parses the STL files, removes duplicate vertices (rounded to 4 decimals)
    - writes the 3MF with the lib3mf bindings (create_3mf_from_stls)
-   - merges template metadata (printer and profile settings) and the git metadata that fc_export.py
-     collects with tools/git_utils.py
+   - writes the config metadata and the git metadata that fc_export.py collects with tools/git_utils.py
+   - copies the slicer settings parts of the template with zipfile (copy_slicer_settings_from_template)
 ```
 
 TechDraw PDF export and screenshots need the FreeCAD GUI binary, not freecadcmd. It runs headless with
@@ -157,9 +160,9 @@ an earlier run.
 
 | File | Content |
 |------|---------|
-| `tools/export.py` | CLI entry, config discovery, schema check, `--doctor`, `--batch`, `--printables` |
+| `tools/export.py` | CLI entry, config discovery, schema check, `--doctor`, `--inspect`, `--batch`, `--printables` |
 | `tools/fc_export.py` (about 3500 lines) | FreeCAD-side logic: config loading (`load_config()`), body resolution, transforms, plate check, STL export, `body_source` modes, slicer, TechDraw, screenshots, BOM extraction |
-| `tools/lib3mf_utils.py` | STL to 3MF, metadata and template merging |
+| `tools/lib3mf_utils.py` | STL to 3MF, metadata, slicer settings of the template |
 | `tools/config.schema.json` | JSON Schema for the config file, shipped in the wheel |
 | `tools/binary_discovery.py` | search paths and overrides for freecadcmd, the GUI binary and slicers (stdlib only) |
 | `tools/doctor.py` | `--doctor` checks |
@@ -471,9 +474,24 @@ the --config path"}`. If an override does not name an executable file, the tool 
 default paths. stderr then shows `FREECAD_CMD=/nonexistent is not an executable file; falling back to
 auto-discovery`.
 
+### Find names and sizes
+
+Before you write or change names in the config, run `freecad-export --inspect FILE.FCStd --json`. It needs no config.
+stdout is one JSON object, and log lines go to stderr. Exit 1 means that the file is missing or corrupt, and stdout is
+empty.
+
+- `objects`: names for `bodies` and `screenshots.bodies`, each with `name`, `label`, `type_id` and `bounding_box`
+  (`min` and `max` as `[x, y, z]` in mm). A PartDesign body has the `type_id` `PartDesign::Body`. Use `bounding_box`
+  to calculate `position` for an item with `plate`.
+- `techdraw_pages`, `spreadsheets`, `assemblies`: names for `techdraw.pages`, `bom.spreadsheet_name` and `bom.assembly`.
+- `ambiguous`: body names that select a different object than their Label says. Do not use an `identifier` from this
+  list. Use the `name` of the object that you mean.
+
+All keys: README.md "Inspect a Document".
+
 ### Safe loop
 
-1. Edit the config.
+1. Edit the config. Take the names from `--inspect`.
 2. Run `freecad-export --dry-run`. It validates the config against the schema, opens each source document,
    checks every configured name and the print plate, and reports all problems. It writes no output file, only
    `fc_export.log`. Exit 0 means valid. Exit 1 means that at least one `ERROR` line names a problem.
@@ -504,7 +522,8 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 
 | Message | Fix |
 |---------|-----|
-| `body 'Cub' not found in '<file>'`, followed by `available bodies in '<file>': Cube (Body), Sphere (Body001)` | Use a name from the list. Each entry is `Label (Name)`. |
+| `body 'Cub' not found in '<file>'`, followed by `available bodies in '<file>': Cube (Body), Sphere (Body001)` | Use a `name` from `freecad-export --inspect <file> --json`. |
+| `body 'Sphere' is ambiguous in '<file>': the Name matches first, so the run uses Sphere001 (Sphere), not Sphere (Body001).` (a warning, the exit code does not change) | Use the Name of the object that you mean, here `Body001`. Each entry is `Label (Name)`. |
 | `body 'Origin' has no shape in '<file>'` | Name a body with a solid, not a helper object. |
 | `bom.spreadsheet_name 'Nope' not found (no Spreadsheet::Sheet with that Name or Label) in '<file>'` (also `bom.assembly`, `techdraw.pages`, `screenshots.bodies`) | Use the Name or Label of an object of that type. The export writes the other outputs and exits 1. |
 | `source file does not exist: <file>` | Correct `source`. It is relative to the project root. |
@@ -514,16 +533,14 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 | `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
 | `Config schema error: export[0].plat: unknown key (allowed: name, source, ...)` | Correct the key. Start your own keys with `x-`. |
 | `Config schema error: export[0].bodies[1].rotation: [0, 0] is too short` | Correct the value at that path: item 0 of `export`, entry 1 of its `bodies`. |
-| `Export item 'a': body 'Cube': invalid rotation [0, 90]: expected 3 numbers ...` | Correct `rotation` or `position`. This message comes from the pre-commit hooks, which do not check the schema. |
 | `Config file not found. Tried: .freecad_tools/config.yml, .freecad_tools/export.yml, export_config.yml` | Run from the repository root, or pass `--config PATH`. |
 | `FreeCAD interpreter not found. Checked paths:` | Run `--doctor`, then set `FREECAD_CMD`. |
 | `FreeCAD GUI binary not found. TechDraw PDF export requires the GUI binary.` | Set `FREECAD_GUI_BINARY`. |
 
 A name is matched against object Names first, then against Labels (case-sensitive). The match can be an object
 that is not the body you mean. In `examples/example.FCStd`, `Sphere` is the Label of body `Body001`, but it is
-also the Name of a sphere feature, so `Sphere` exports the feature. The plate check and `-v` (`Resolved 'Sphere'
-as Name → Sphere (Label: Sphere001)`) show the Label of the object that matched. Use the Name from the "available
-bodies" list when a Label could also be a Name.
+also the Name of a sphere feature, so `Sphere` exports the feature. The export and the dry run log a warning for such
+a name, and `--inspect` lists it in `ambiguous`. Use the Name, here `Body001`.
 
 ### Troubleshooting order
 
@@ -532,7 +549,7 @@ bodies" list when a Label could also be a Name.
    `missing` entry.
 3. If an `ERROR` line names a body, a file or a config path, run `freecad-export --dry-run` and fix the config.
 4. If the exit code is 0 but an output is missing or wrong, read the `WARNING` lines. These problems do not
-   change the exit code: `Screenshot may be blank/near-uniform: ...`.
+   change the exit code: `Screenshot may be blank/near-uniform: ...` and `body '...' is ambiguous in ...`.
 5. Run again with `-v` to see how each name resolved.
 
 ### Config, output root and schema
