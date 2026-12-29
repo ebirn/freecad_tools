@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
+  their bounding boxes and export properties, TechDraw pages, spreadsheets and assemblies. It needs no config (#88).
+- The export and `--dry-run` log a warning if a configured body name is the Name of one object and the Label of
+  another. The exported object and the exit code do not change. Before, there was no message (#88).
+
 ### Changed
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
@@ -19,6 +26,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   the merge failed for PrusaSlicer projects, because lib3mf cannot read them. It worked only for templates that
   lib3mf can read, for example a 3MF that `freecad-export` wrote. If you use such a template, add the entries that
   you need to `metadata` in the config (#92).
+
+### Fixed
+
+- `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
+  no name matched: the export wrote an empty BOM CSV. In v0.9.0, the name of an assembly failed with `not found`.
 
 ## [v0.9.0] - 2026-12-29
 
