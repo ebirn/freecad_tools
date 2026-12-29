@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
+  pinned `v0.8.2`.
+
 ## [v0.9.0] - 2026-12-29
 
 ### Changed

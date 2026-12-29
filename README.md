@@ -163,9 +163,9 @@ Your repository refers to `freecad_tools` in three places:
 
 | Place | Value in the examples |
 | --- | --- |
-| `uses:` in the workflows | `@v0.8.2` |
-| `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.8.2` |
-| `rev:` in `.pre-commit-config.yaml` | `v0.8.2` |
+| `uses:` in the workflows | `@v0.9.0` |
+| `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.9.0` |
+| `rev:` in `.pre-commit-config.yaml` | `v0.9.0` |
 
 Change the workflow reference and `container_image` together. Reference: [Pinning](#pinning).
 
@@ -297,7 +297,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.8.2`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.9.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -421,7 +421,7 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 
 #### Pinning
 
-The examples pin to the release `v0.8.2`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
+The examples pin to the release `v0.9.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
 directory (#57), and the registry has no image for it.
 
 The workflow reference alone does not pin the tool. `container_image` defaults to `freecad-latest`, which
@@ -444,7 +444,7 @@ every push to `main`.
 To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
 An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
-On 2026-12-29 there were images for `v0.5.0`, `v0.7.0` and `v0.8.0` to `v0.8.2`, and none for `v0.6.0`.
+On 2026-12-29 there were images for `v0.5.0`, `v0.7.0`, `v0.8.0` to `v0.8.2` and `v0.9.0`, and none for `v0.6.0`.
 
 ### Publishing Runbooks (Operator Guide)
 
