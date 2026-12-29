@@ -30,7 +30,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
-  no name matched: up to v0.8.2 the export wrote an empty BOM CSV, and v0.9.0 failed with `not found`.
+  no name matched: the export wrote an empty BOM CSV. In v0.9.0, the name of an assembly failed with `not found`.
 
 ## [v0.9.0] - 2026-12-29
 
