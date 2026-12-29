@@ -2214,6 +2214,148 @@ class TestMissingBodiesFailExport:
         assert any("Removed" in str(c.args[0]) and str(stale) in str(c.args[0]) for c in mock_warning.call_args_list)
 
 
+class TestInspect:
+    """inspect_document() lists what a config can name; ambiguous body names give a warning (#88)."""
+
+    @staticmethod
+    def _obj(name, label=None, box=(0, 0, 0, 10, 20, 30), diagonal=40.0, **kwargs):
+        obj = _StubObj(name, label, **kwargs)
+        bbox = obj.Shape.BoundBox
+        bbox.XMin, bbox.YMin, bbox.ZMin, bbox.XMax, bbox.YMax, bbox.ZMax = box
+        bbox.DiagonalLength = diagonal
+        return obj
+
+    def _doc(self):
+        """Like examples/example.FCStd: Sphere is the Label of a body and the Name of a feature."""
+        return _StubDoc(
+            [
+                self._obj("Body001", "Sphere", box=(-50, -1e-12, 0, 50.00000000001, 50, 50)),
+                self._obj("Sphere", "Sphere001", type_id="PartDesign::AdditiveSphere"),
+                self._obj("Same"),
+            ]
+        )
+
+    def test_lists_shapes_with_bounding_box(self):
+        result = fc_export.inspect_document(self._doc())
+
+        assert result["units"] == {"length": "mm", "angle": "deg"}
+        assert result["file"] == "/project/part.FCStd"
+        assert [o["name"] for o in result["objects"]] == ["Body001", "Sphere", "Same"]
+        assert result["objects"][0] == {
+            "name": "Body001",
+            "label": "Sphere",
+            "type_id": "PartDesign::Body",
+            "bounding_box": {"min": [-50, 0, 0], "max": [50, 50, 50]},
+        }
+        assert "-0.0" not in json.dumps(result)
+
+    def test_skips_objects_that_cannot_be_exported(self):
+        sketch = self._obj("Sketch")
+        sketch.Shape.Faces = []
+        doc = _StubDoc([self._obj("XY_Plane", diagonal=2.8e100), sketch, self._obj("Empty", shape=False)])
+
+        assert fc_export.inspect_document(doc)["objects"] == []
+
+    def test_export_properties_only_if_set(self):
+        body = self._obj("Body")
+        body.ExportTo3MF, body.ExportCount = False, 3
+        body.ExportRotation = MagicMock(Angle=0.7853981633974483)
+        body.ExportRotation.Axis.x, body.ExportRotation.Axis.y, body.ExportRotation.Axis.z = 0.0, 0.0, 1.0
+
+        entry = fc_export.inspect_document(_StubDoc([body, self._obj("Plain")]))["objects"][0]
+
+        assert entry["ExportTo3MF"] is False
+        assert entry["ExportCount"] == 3
+        assert entry["ExportRotation"] == {"axis": [0.0, 0.0, 1.0], "angle": 45.0}  # degrees, like the config
+
+    def test_lists_pages_sheets_and_assemblies(self):
+        parent = _StubObj("Assembly", "Asm", shape=False, type_id="Assembly::AssemblyObject")
+        boms = [_StubObj(n, shape=False, type_id="Assembly::BomObject") for n in ("Bom", "Bom001")]
+        for bom in boms:
+            bom.Parent = parent
+        page = _StubObj("Page", "My Drawing", shape=False, type_id="TechDraw::DrawPage")
+        sheet = _StubObj("Sheet", "BOM", shape=False, type_id="Spreadsheet::Sheet")
+        doc = _StubDoc([page, sheet, parent, *boms])
+
+        result = fc_export.inspect_document(doc)
+
+        assert result["techdraw_pages"] == [{"name": "Page", "label": "My Drawing"}]
+        assert result["spreadsheets"] == [{"name": "Sheet", "label": "BOM"}]
+        assert [a["name"] for a in result["assemblies"]] == ["Bom", "Assembly", "Bom001"]
+        for name in ("Bom", "Assembly", "Asm"):
+            assert fc_export.find_missing_bom_assembly(doc, name) == []
+
+    def test_marks_ambiguous_names_with_the_exported_object(self):
+        doc = self._doc()
+
+        ambiguous = fc_export.inspect_document(doc)["ambiguous"]
+
+        assert ambiguous == [
+            {
+                "identifier": "Sphere",
+                "exported": {"name": "Sphere", "label": "Sphere001"},
+                "others": [{"name": "Body001", "label": "Sphere"}],
+            }
+        ]
+        assert fc_export.resolve_object_identifier(doc, "Sphere")[1] == "Sphere"
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [(None, "source file does not exist: "), (b"PK broken", "the file is corrupt or not a readable FCStd file")],
+    )
+    def test_unreadable_file_fails_without_result(self, tmp_path, content, message):
+        source, result = tmp_path / "a.FCStd", tmp_path / "result.json"
+        if content:
+            source.write_bytes(content)
+        with patch("fc_export.logger.error") as mock_error:
+            assert fc_export.run_inspect(str(source), str(result)) == 1
+        assert message in _error_text(mock_error) and str(source) in _error_text(mock_error)
+        assert not result.exists()
+
+    def test_main_inspects_without_a_config(self, tmp_path, monkeypatch):
+        source, result = tmp_path / "a.FCStd", tmp_path / "result.json"
+        _write_stub_fcstd(source)
+        monkeypatch.setenv("FREECAD_TOOLS_INSPECT_RESULT", str(result))
+        with (
+            patch.object(fc_export, "inspect_file", str(source)),
+            patch("fc_export.load_config", side_effect=AssertionError("inspect must not load a config")),
+            patch("fc_export.FreeCAD.open", return_value=self._doc()),
+            patch("fc_export.FreeCAD.closeDocument") as mock_close,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+            pytest.raises(SystemExit),
+        ):
+            fc_export.main()
+        mock_exit.assert_called_once_with(0)
+        mock_close.assert_called_once_with("Doc")
+        assert len(json.loads(result.read_text())["objects"]) == 3
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_run_warns_about_ambiguous_body_and_does_not_fail(self, tmp_path, dry_run):
+        source = tmp_path / "a.FCStd"
+        _write_stub_fcstd(source)
+        output = tmp_path / "a.3mf"
+        output.write_text("3mf")
+        item = {"name": "one", "source": str(source), "output": str(output), "bodies": ["Sphere", "Sphere", "Same"]}
+        with (
+            patch.object(fc_export, "dry_run_mode", dry_run),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[item]),
+            patch("fc_export.FreeCAD.open", return_value=self._doc()),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.export_bodies_to_3mf_with_template", return_value=True),
+            patch("fc_export.run_gui_tasks_for_item"),
+            patch("fc_export.logger.warning") as mock_warning,
+            patch("fc_export.sys.exit", side_effect=SystemExit) as mock_exit,
+            pytest.raises(SystemExit),
+        ):
+            fc_export.main()
+        mock_exit.assert_called_once_with(0)
+        warnings = [str(c.args[0]) for c in mock_warning.call_args_list if "ambiguous" in str(c.args[0])]
+        assert len(warnings) == 1  # one per name, none for 'Same'
+        assert "Export item 'one': body 'Sphere' is ambiguous" in warnings[0]
+        assert "uses Sphere001 (Sphere), not Sphere (Body001)" in warnings[0]
+
+
 class TestDryRunChecksNames:
     """--dry-run opens each source and checks every configured name (#62)."""
 

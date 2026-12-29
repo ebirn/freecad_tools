@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
+  their bounding boxes and export properties, TechDraw pages, spreadsheets and assemblies. It needs no config (#88).
+- The export and `--dry-run` log a warning if a configured body name is the Name of one object and the Label of
+  another. The exported object and the exit code do not change. Before, there was no message (#88).
+
 ### Changed
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they

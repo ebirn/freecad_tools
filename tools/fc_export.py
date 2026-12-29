@@ -180,6 +180,8 @@ if os.environ.get("FREECAD_TOOLS_GUI_SESSION") in ("item", "run"):
     gui_session_mode = os.environ.get("FREECAD_TOOLS_GUI_SESSION")
 if os.environ.get("FREECAD_TOOLS_OUTPUT_ROOT") and not output_root_override:
     output_root_override = os.environ.get("FREECAD_TOOLS_OUTPUT_ROOT")
+# export.py --inspect: the document to list; needs no config
+inspect_file = os.environ.get("FREECAD_TOOLS_INSPECT")
 
 # Configure logging (respects --verbose or env var)
 logger = configure_logging(verbose=verbose_cli, log_level_env=log_level_env)
@@ -1183,7 +1185,7 @@ if not CONFIG_FILE and config_from_cli:
         logger.debug(f"Derived PROJECT_ROOT from config file: {PROJECT_ROOT}")
 
 # If still no config, auto-discover
-if not CONFIG_FILE:
+if not CONFIG_FILE and not inspect_file:
     discovered_config = discover_config_file()
     if discovered_config:
         CONFIG_FILE = discovered_config
@@ -1430,19 +1432,21 @@ def find_missing_typed(doc, names, type_id):
     ]
 
 
-def find_missing_bom_assembly(doc, assembly_name):
-    """Return a problem list if no Assembly::BomObject matches assembly_name, as extract_bom_from_assembly does."""
+def bom_assembly_objects(doc):
+    """Return each Assembly::BomObject and its parent assembly, the objects that bom.assembly can name."""
+    found = {}
     for obj in doc.Objects:
         if "BomObject" in str(getattr(obj, "TypeId", "")):
-            parent = getattr(obj, "Parent", None)
-            names = (
-                obj.Name,
-                getattr(obj, "Label", None),
-                getattr(parent, "Name", None),
-                getattr(parent, "Label", None),
-            )
-            if assembly_name in names:
-                return []
+            for candidate in (obj, getattr(obj, "Parent", None)):
+                if candidate is not None:
+                    found.setdefault(candidate.Name, candidate)
+    return list(found.values())
+
+
+def find_missing_bom_assembly(doc, assembly_name):
+    """Return a problem list if no Assembly::BomObject matches assembly_name, as extract_bom_from_assembly does."""
+    if any(assembly_name in (obj.Name, getattr(obj, "Label", None)) for obj in bom_assembly_objects(doc)):
+        return []
     return [f"'{assembly_name}' not found (no Assembly::BomObject in or named like that assembly)"]
 
 
@@ -1460,6 +1464,113 @@ def list_available_bodies(doc):
         for obj in doc.Objects
         if str(getattr(obj, "TypeId", "")) == "PartDesign::Body" or str(getattr(obj, "TypeId", "")).startswith("Part::")
     ]
+
+
+def find_ambiguity(doc, identifier):
+    """Return (object with that Name, [other objects with that Label]); resolve_object_identifier() picks the first."""
+    named = doc.getObject(identifier)
+    if named is None:
+        return None, []
+    return named, [o for o in doc.Objects if getattr(o, "Label", None) == identifier and o.Name != named.Name]
+
+
+def warn_ambiguous_bodies(doc, body_ids, export_name):
+    """Log a warning for each body identifier that is the Name of one object and the Label of another."""
+    for body_id in dict.fromkeys(body_ids):
+        named, others = find_ambiguity(doc, body_id)
+        if others:
+            logger.warning(
+                f"Export item '{export_name}': body '{body_id}' is ambiguous in '{doc.FileName}': the Name matches "
+                f"first, so the run uses {named.Label} ({named.Name}), not "
+                f"{', '.join(f'{o.Label} ({o.Name})' for o in others)}. Use the Name to select the other object."
+            )
+
+
+def configured_body_names(item):
+    """Body identifiers of an item that resolve in its source document: bodies and screenshots.bodies."""
+    names = body_specs_to_identifiers(item.get("bodies"))
+    if item.get("screenshot_source") == SCREENSHOT_SOURCE_CONFIG and screenshots_enabled(item):
+        names += item["screenshots"].get("bodies", [])
+    return names
+
+
+def inspect_document(doc):
+    """Return the objects of doc that a config can name, as JSON data (lengths in mm, angles in degrees)."""
+
+    def names(obj):
+        return {"name": obj.Name, "label": obj.Label}
+
+    def typed(type_id):
+        return [names(obj) for obj in doc.Objects if getattr(obj, "TypeId", "") == type_id]
+
+    def rounded(*values):
+        return [round(value, 6) + 0.0 for value in values]  # + 0.0 turns -0.0 into 0.0
+
+    objects = []
+    for obj in doc.Objects:
+        # Sketches, points and axes have no face to export; origin and datum planes are 1e100 mm wide.
+        if not has_shape(obj) or not obj.Shape.Faces or not obj.Shape.BoundBox.DiagonalLength < 1e50:
+            continue
+        box = obj.Shape.BoundBox
+        entry = {
+            **names(obj),
+            "type_id": obj.TypeId,
+            "bounding_box": {
+                "min": rounded(box.XMin, box.YMin, box.ZMin),
+                "max": rounded(box.XMax, box.YMax, box.ZMax),
+            },
+        }
+        if hasattr(obj, "ExportTo3MF"):
+            entry["ExportTo3MF"] = bool(obj.ExportTo3MF)
+        if hasattr(obj, "ExportCount"):
+            entry["ExportCount"] = int(obj.ExportCount)
+        rotation = get_body_export_properties(obj)["rotation"]
+        if rotation:
+            entry["ExportRotation"] = {
+                "axis": rounded(*rotation["axis"]),
+                "angle": rounded(rotation["angle"])[0],
+            }
+        objects.append(entry)
+
+    ambiguous = []
+    for identifier in dict.fromkeys(name for entry in objects for name in (entry["name"], entry["label"])):
+        named, others = find_ambiguity(doc, identifier)
+        if others:
+            ambiguous.append(
+                {"identifier": identifier, "exported": names(named), "others": [names(obj) for obj in others]}
+            )
+    return {
+        "file": doc.FileName,
+        "units": {"length": "mm", "angle": "deg"},
+        "objects": objects,
+        "techdraw_pages": typed("TechDraw::DrawPage"),
+        "spreadsheets": typed("Spreadsheet::Sheet"),
+        "assemblies": [names(obj) for obj in bom_assembly_objects(doc)],
+        "ambiguous": ambiguous,
+    }
+
+
+def run_inspect(source, result_path):
+    """Write inspect_document() of the source file to result_path as JSON. Returns the exit code."""
+    if not os.path.exists(source):
+        logger.error(f"source file does not exist: {source}")
+        return 1
+    unreadable = check_fcstd_readable(source)
+    if unreadable:
+        logger.error(unreadable)
+        return 1
+    try:
+        doc = FreeCAD.open(source)
+    except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
+        logger.error(corrupt_fcstd_message(source, e))
+        return 1
+    try:
+        result = inspect_document(doc)
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+    with open(result_path, "w", encoding="utf-8") as f:
+        json.dump(result, f)
+    return 0
 
 
 def report_missing_bodies(doc, body_ids, export_name):
@@ -2260,6 +2371,7 @@ def add_document_bodies(doc, item, source_bodies):
             problems.append(f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}")
             continue
         try:
+            warn_ambiguous_bodies(other, body_specs_to_identifiers(entry["bodies"]), export_name)
             missing = find_unresolved_names(other, body_specs_to_identifiers(entry["bodies"]), need_shape=True)
             if missing:
                 problems += [f"Export item '{export_name}': body {p} in '{source}'" for p in missing]
@@ -2376,6 +2488,7 @@ def check_item_names(item):
     except Exception as e:  # FreeCAD raises OSError or its own error types for unreadable files
         return [f"Export item '{export_name}': {corrupt_fcstd_message(source, e)}"]
     try:
+        warn_ambiguous_bodies(doc, configured_body_names(item), export_name)
         bodies = body_specs_to_identifiers(item.get("bodies", []))
         problems = [f"body {p}" for p in find_unresolved_names(doc, bodies, need_shape=True)]
         problems += [p for _, _, p in output_name_problems(doc, item)]
@@ -3392,6 +3505,9 @@ def main():
     logger.debug(f"CONFIG_FILE: {CONFIG_FILE}")
     logger.debug("Starting main()")
 
+    if inspect_file:
+        sys.exit(run_inspect(inspect_file, os.environ["FREECAD_TOOLS_INSPECT_RESULT"]))
+
     if screenshots_only_mode:
         logger.info("Screenshots-only mode enabled")
     if gui_only_mode:
@@ -3546,6 +3662,7 @@ def main():
                 bodies = bodies_from_properties(doc)
                 log_action(f"Exporting {len(bodies)} bodies from properties (name: {export_name})")
 
+            warn_ambiguous_bodies(doc, configured_body_names(item), export_name)
             source_bodies = bodies  # GUI tasks and BOM use the source document only
             item = drop_outputs_with_wrong_names(
                 doc, item, PROJECT_ROOT or os.getcwd(), source_bodies, screenshots_only=screenshots_only_mode

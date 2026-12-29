@@ -14,10 +14,12 @@ The config file should be YAML format. See README.md for full configuration opti
 """
 
 import argparse
+import json
 import logging
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -63,8 +65,6 @@ def _with_string_keys(node):
 
 def validate_config_schema(config_path):
     """Validate a config file against config.schema.json; return 'path: message' strings."""
-    import json
-
     import jsonschema
     import yaml
 
@@ -183,7 +183,13 @@ def parse_args():
     parser.add_argument(
         "--json",
         action="store_true",
-        help="With --doctor: print the report as JSON",
+        help="With --doctor or --inspect: print the result as JSON",
+    )
+    parser.add_argument(
+        "--inspect",
+        metavar="FILE",
+        default=None,
+        help="List the bodies (with bounding boxes), TechDraw pages, spreadsheets and assemblies of a .FCStd file",
     )
     parser.add_argument(
         "--printables",
@@ -191,8 +197,25 @@ def parse_args():
         help="Build the Printables upload package from existing outputs (config 'printables' section)",
     )
     args = parser.parse_args()
-    if args.json and not args.doctor:
-        parser.error("--json requires --doctor")
+    if args.json and not args.doctor and args.inspect is None:
+        parser.error("--json requires --doctor or --inspect")
+    if args.inspect is not None:
+        other_modes = {
+            "a config file": args.config_file or args.config,
+            "--name": args.name,
+            "--dry-run": args.dry_run,
+            "--slicer-dry-run": args.slicer_dry_run,
+            "--list-exports": args.list_exports,
+            "--output-root": args.output_root,
+            "--gui-only": args.gui_only,
+            "--screenshots-only": args.screenshots_only,
+            "--batch": args.batch,
+            "--doctor": args.doctor,
+            "--printables": args.printables,
+        }
+        used = [flag for flag, value in other_modes.items() if value]
+        if used:
+            parser.error(f"--inspect cannot be combined with {', '.join(used)}")
     if args.batch:
         ignored = {
             "a config file": args.config_file or args.config,
@@ -216,6 +239,63 @@ def parse_args():
             "--printables cannot be combined with --dry-run, --name, --list-exports, --gui-only or --screenshots-only"
         )
     return args
+
+
+def format_inspection(result):
+    """Text form of the --inspect result: one line per object, grouped by kind, each as 'Label (Name)'."""
+
+    def title(obj):
+        return f"{obj['label']} ({obj['name']})"
+
+    def details(obj):
+        box = obj["bounding_box"]
+        parts = [obj["type_id"]]
+        parts += [
+            f"{axis} {low:.2f} to {high:.2f}" for axis, low, high in zip("XYZ", box["min"], box["max"], strict=True)
+        ]
+        parts += [f"{key}={obj[key]}" for key in ("ExportTo3MF", "ExportCount") if key in obj]
+        if "ExportRotation" in obj:
+            axis = ", ".join(f"{value:g}" for value in obj["ExportRotation"]["axis"])
+            parts.append(f"ExportRotation={obj['ExportRotation']['angle']:g} deg around [{axis}]")
+        return ", ".join(parts)
+
+    groups = {
+        "Objects with a shape (bodies, screenshots.bodies), bounding box in mm": [
+            f"{title(obj)}: {details(obj)}" for obj in result["objects"]
+        ],
+        "TechDraw pages (techdraw.pages)": [title(obj) for obj in result["techdraw_pages"]],
+        "Spreadsheets (bom.spreadsheet_name)": [title(obj) for obj in result["spreadsheets"]],
+        "Assemblies (bom.assembly)": [title(obj) for obj in result["assemblies"]],
+        "Ambiguous body names (the Name of one object, the Label of another)": [
+            f"'{entry['identifier']}': uses {title(entry['exported'])}, not {', '.join(map(title, entry['others']))}"
+            for entry in result["ambiguous"]
+        ],
+    }
+    lines = [f"{result['file']}: each object is listed as Label (Name)"]
+    for heading, entries in groups.items():
+        lines += ["", f"{heading}:", *(f"  {entry}" for entry in entries or ["(none)"])]
+    return "\n".join(lines)
+
+
+def run_inspect(source, fc_export_script, as_json=False, verbose=False):
+    """Print the objects of one FreeCAD document that a config can name. Returns the exit code."""
+    with tempfile.TemporaryDirectory(prefix="freecad_tools_inspect_") as temp_dir:
+        result_path = Path(temp_dir) / "result.json"
+        env = os.environ.copy()
+        env["FREECAD_TOOLS_INSPECT"] = os.path.abspath(source)
+        env["FREECAD_TOOLS_INSPECT_RESULT"] = str(result_path)
+        if verbose:
+            env["FREECAD_TOOLS_LOG_LEVEL"] = "DEBUG"
+        # stdout is for the result only
+        child = subprocess.run([sys.executable, str(fc_export_script)], env=env, stdout=subprocess.DEVNULL)
+        if child.returncode != 0:
+            return child.returncode
+        if not result_path.exists():
+            logging.getLogger(__name__).error(f"FreeCAD gave no result for '{source}'; see fc_export.log")
+            return 1
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    print(json.dumps(result, indent=2) if as_json else format_inspection(result))
+    return 0
 
 
 def main():
@@ -261,6 +341,9 @@ def main():
     if not FC_EXPORT_SCRIPT.exists():
         print(f"Error: fc_export.py not found at {FC_EXPORT_SCRIPT}", file=sys.stderr)
         sys.exit(1)
+
+    if args.inspect is not None:
+        sys.exit(run_inspect(args.inspect, FC_EXPORT_SCRIPT, as_json=args.json, verbose=args.verbose))
 
     # Determine config file to use
     CONFIG_FILE = None  # noqa: N806

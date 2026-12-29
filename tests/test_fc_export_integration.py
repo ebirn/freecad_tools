@@ -1334,3 +1334,78 @@ class TestMultiDocumentIntegration:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestInspectIntegration:
+    """Run tools/export.py --inspect on real documents (#88)."""
+
+    @staticmethod
+    def _run(cwd, *args):
+        repo_root = Path(__file__).parent.parent
+        venv_python = repo_root / ".venv" / "bin" / "python"
+        if not venv_python.exists():
+            pytest.skip(f"Project venv not found at {venv_python}")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_TOOLS_")}
+        result = subprocess.run(
+            [str(venv_python), str(repo_root / "tools" / "export.py"), *args],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert [p.name for p in cwd.iterdir()] == ["fc_export.log"]
+        return result
+
+    @skip_if_no_freecad
+    def test_json_of_example(self, tmp_path, example_fcstd_file):
+        import FreeCAD
+
+        run = self._run(tmp_path, "--inspect", str(example_fcstd_file), "--json", "-v")
+        assert run.returncode == 0, run.stderr[-2000:]
+        result = json.loads(run.stdout)
+        objects = {o["name"]: o for o in result["objects"]}
+        assert objects["Body"]["label"] == "Cube" and objects["Body001"]["label"] == "Sphere"
+        assert not any(name.startswith(("Origin", "X_Axis", "XY_Plane")) for name in objects)
+
+        doc = FreeCAD.open(str(example_fcstd_file))
+        try:
+            for name in ("Body", "Body001"):
+                box = fc_export.plate_part_shapes(doc, [name])[0][1].BoundBox
+                assert objects[name]["bounding_box"] == {
+                    "min": pytest.approx([box.XMin, box.YMin, box.ZMin], abs=1e-6),
+                    "max": pytest.approx([box.XMax, box.YMax, box.ZMax], abs=1e-6),
+                }
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+        exported = {a["identifier"]: a["exported"]["name"] for a in result["ambiguous"]}
+        assert exported["Sphere"] == "Sphere" and exported["Cube"] == "Cube"
+
+    @skip_if_no_freecad
+    def test_text_of_techdraw_example(self, tmp_path, examples_dir):
+        run = self._run(tmp_path, "--inspect", str(examples_dir / "example_techdraw.FCStd"))
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert "  DrawingViewLandscape (Page)\n  OtherViewsPortrait (Page001)\n" in run.stdout
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize(
+        ("source", "message"),
+        [
+            (str(TestCorruptFcstdIntegration.CORRUPT), "the file is corrupt or not a readable FCStd file"),
+            ("/nonexistent/a.FCStd", "source file does not exist: /nonexistent/a.FCStd"),
+        ],
+    )
+    def test_unreadable_file_fails(self, tmp_path, source, message):
+        run = self._run(tmp_path, "--inspect", source, "--json")
+        assert run.returncode == 1
+        assert run.stdout == ""
+        assert message in run.stderr
+
+    @skip_if_no_freecad
+    def test_export_warns_about_ambiguous_body(self, tmp_path, example_fcstd_file):
+        config = f"export:\n  - {{name: Ball, source: {example_fcstd_file}, body_source: config, bodies: [Sphere]}}\n"
+        run = TestOutputRootEndToEnd._run_export_process(tmp_path / "p", config)
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert "body 'Sphere' is ambiguous" in run.stderr
+        assert "Sphere001 (Sphere), not Sphere (Body001)" in run.stderr

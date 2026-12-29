@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for tools/export.py CLI passthrough."""
 
+import json
+import logging
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -176,3 +178,114 @@ class TestExportMainPassthrough:
         assert "--slicer-dry-run" in cmd
         call_env = mock_run.call_args.kwargs.get("env", {})
         assert call_env.get("FREECAD_TOOLS_SLICER_DRY_RUN") == "true"
+
+
+class TestInspect:
+    """--inspect lists the objects of one document, without a config (#88)."""
+
+    RESULT = {
+        "file": "/p/a.FCStd",
+        "units": {"length": "mm", "angle": "deg"},
+        "objects": [
+            {
+                "name": "Body001",
+                "label": "Sphere",
+                "type_id": "PartDesign::Body",
+                "bounding_box": {"min": [-50.0, -50.0, -50.0], "max": [50.0, 50.0, 50.0]},
+                "ExportTo3MF": True,
+                "ExportCount": 2,
+                "ExportRotation": {"axis": [0.0, 0.0, 1.0], "angle": 45.0},
+            }
+        ],
+        "techdraw_pages": [{"name": "Page", "label": "My Drawing"}],
+        "spreadsheets": [],
+        "assemblies": [],
+        "ambiguous": [
+            {
+                "identifier": "Sphere",
+                "exported": {"name": "Sphere", "label": "Sphere001"},
+                "others": [{"name": "Body001", "label": "Sphere"}],
+            }
+        ],
+    }
+
+    def _main(self, *argv, returncode=0, result=RESULT):
+        def fake_run(cmd, env, **kwargs):
+            self.env, self.cmd, self.kwargs = env, cmd, kwargs
+            if result:
+                Path(env["FREECAD_TOOLS_INSPECT_RESULT"]).write_text(json.dumps(result), encoding="utf-8")
+            return type("Result", (), {"returncode": returncode})()
+
+        with (
+            patch.object(sys, "argv", ["export.py", *argv]),
+            patch("export.subprocess.run", side_effect=fake_run),
+            patch("export.discover_config_file", side_effect=AssertionError("inspect must not look for a config")),
+            patch("export.sys.exit", side_effect=SystemExit) as mock_exit,
+        ):
+            with pytest.raises(SystemExit):
+                export_cli.main()
+        return mock_exit.call_args.args[0]
+
+    def test_json_is_the_only_stdout(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+
+        assert self._main("--inspect", "a.FCStd", "--json", "-v") == 0
+
+        assert json.loads(capsys.readouterr().out) == self.RESULT
+        assert self.env["FREECAD_TOOLS_INSPECT"] == str(Path.cwd() / "a.FCStd")
+        assert self.env["FREECAD_TOOLS_LOG_LEVEL"] == "DEBUG"
+        assert len(self.cmd) == 2  # freecadcmd takes no arguments
+        assert "stdout" in self.kwargs  # output of the child must not reach stdout
+        assert not Path(self.env["FREECAD_TOOLS_INSPECT_RESULT"]).exists()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_text_output(self, capsys):
+        assert self._main("--inspect", "a.FCStd") == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert (
+            "  Sphere (Body001): PartDesign::Body, X -50.00 to 50.00, Y -50.00 to 50.00, Z -50.00 to 50.00, "
+            "ExportTo3MF=True, ExportCount=2, ExportRotation=45 deg around [0, 0, 1]"
+        ) in lines
+        assert "  My Drawing (Page)" in lines
+        assert "  'Sphere': uses Sphere001 (Sphere), not Sphere (Body001)" in lines
+        assert lines.count("  (none)") == 2
+
+    def test_failure_keeps_the_exit_code_and_prints_nothing(self, capsys):
+        assert self._main("--inspect", "a.FCStd", "--json", returncode=1, result=None) == 1
+        assert capsys.readouterr().out == ""
+
+    def test_missing_result_fails(self, capsys, caplog):
+        with caplog.at_level(logging.ERROR):
+            assert self._main("--inspect", "a.FCStd", result=None) == 1
+        assert capsys.readouterr().out == ""
+        assert "no result" in caplog.text
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            ["config.yml"],
+            ["--config", "c.yml"],
+            ["--dry-run"],
+            ["--slicer-dry-run"],
+            ["--name", "x"],
+            ["--list-exports"],
+            ["--gui-only"],
+            ["--screenshots-only"],
+            ["--output-root", "out"],
+            ["--batch", "b.yml"],
+            ["--doctor"],
+            ["--printables"],
+        ],
+    )
+    def test_rejects_other_modes(self, extra, capsys):
+        with patch.object(sys, "argv", ["export.py", "--inspect", "a.FCStd", *extra]):
+            with patch("sys.exit", side_effect=SystemExit), pytest.raises(SystemExit):
+                export_cli.parse_args()
+        assert "--inspect cannot be combined with" in capsys.readouterr().err
+
+    def test_json_needs_doctor_or_inspect(self, capsys):
+        with patch.object(sys, "argv", ["export.py", "--json"]):
+            with patch("sys.exit", side_effect=SystemExit), pytest.raises(SystemExit):
+                export_cli.parse_args()
+        assert "--json requires --doctor or --inspect" in capsys.readouterr().err
