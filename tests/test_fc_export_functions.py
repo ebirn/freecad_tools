@@ -1346,6 +1346,50 @@ class TestSlicerConfigAndCommands:
         mock_run_slicer.assert_called_once_with(export_item, str(output_path))
 
 
+class TestExportWithoutTemplate:
+    """Without a template the export still writes a 3MF (#100)."""
+
+    def test_main_writes_3mf_when_no_template_resolves(self, tmp_path):
+        source_path = tmp_path / "example.FCStd"
+        _write_stub_fcstd(source_path)
+        output_path = tmp_path / "out.3mf"
+        output_path.write_text("3mf", encoding="utf-8")
+        doc = MagicMock()
+        doc.Name = "Doc"
+        doc.FileName = str(source_path)
+        doc.Objects = []
+        export_item = {"name": "demo", "source": str(source_path), "output": str(output_path), "bodies": ["Body"]}
+
+        with (
+            patch.object(fc_export, "dry_run_mode", False),
+            patch.object(fc_export, "list_exports_mode", False),
+            patch.object(fc_export, "gui_only_mode", False),
+            patch.object(fc_export, "screenshots_only_mode", False),
+            patch.object(fc_export, "name_filter", None),
+            patch("fc_export.load_config", return_value=[export_item]),
+            patch("fc_export.FreeCAD.open", return_value=doc),
+            patch("fc_export.FreeCAD.setActiveDocument"),
+            patch("fc_export.FreeCAD.closeDocument"),
+            patch("fc_export.resolve_template_path", return_value=None),
+            patch("fc_export.export_bodies_to_3mf_with_template", return_value=True) as mock_3mf,
+            patch("fc_export.run_gui_tasks_for_item"),
+        ):
+            fc_export.main()
+
+        mock_3mf.assert_called_once()
+        assert mock_3mf.call_args.args[3] is None
+
+    def test_template_in_freecad_tools_dir_is_found(self, tmp_path):
+        """load_config makes the name absolute against the project root, so the lookup must start there."""
+        (tmp_path / ".freecad_tools").mkdir()
+        template = tmp_path / ".freecad_tools" / "printer.3mf"
+        template.write_text("dummy", encoding="utf-8")
+
+        resolved = fc_export.resolve_template_path(str(tmp_path / "printer.3mf"))
+
+        assert resolved == str(template)
+
+
 class TestColIndexToLetter:
     """Tests for spreadsheet column index to letter conversion."""
 
@@ -2111,23 +2155,6 @@ class TestMissingBodiesFailExport:
         assert not output.exists()
         assert other.exists()
         assert any("Removed" in str(c.args[0]) and str(stale) in str(c.args[0]) for c in mock_warning.call_args_list)
-
-    def test_export_without_template_fails_for_unknown_body(self, tmp_path):
-        doc = _StubDoc([_StubObj("Body", "Good")])
-
-        with patch("fc_export.logger.error") as mock_error:
-            ok = fc_export.export_bodies(doc, ["Good", "Typo"], str(tmp_path / "plate.3mf"), export_name="plate")
-
-        assert ok is False
-        assert "Typo" in _error_text(mock_error)
-        assert list(tmp_path.iterdir()) == []
-
-    def test_export_without_template_resolves_label(self, tmp_path):
-        doc = _StubDoc([_StubObj("Body", "Good")])
-
-        ok = fc_export.export_bodies(doc, ["Good"], str(tmp_path / "plate.3mf"), export_name="plate")
-
-        assert ok is True
 
 
 class TestDryRunChecksNames:
@@ -3196,7 +3223,6 @@ class TestMissingOutputsFailRun:
             gui_only=False,
             **{
                 "fc_export.export_bodies_to_3mf_with_template": {"side_effect": fake_export},
-                "fc_export.export_bodies": {"side_effect": fake_export},
                 "fc_export.run_slicer_for_export_item": {"new": mock_slicer},
             },
         )

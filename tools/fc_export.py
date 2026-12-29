@@ -1300,7 +1300,8 @@ def resolve_template_path(template_name):
         return abs_path
 
     # Try in .freecad_tools/ directory
-    project_template = os.path.join(".freecad_tools", template_name)
+    # load_config makes the name absolute against the project root, so look beside it, not only in the cwd
+    project_template = os.path.join(os.path.dirname(template_name), ".freecad_tools", os.path.basename(template_name))
     if os.path.exists(project_template):
         abs_path = os.path.abspath(project_template)
         logger.debug(f"Found template in .freecad_tools/: {abs_path}")
@@ -2314,57 +2315,6 @@ def check_item_names(item):
         return problems
     finally:
         FreeCAD.closeDocument(doc.Name)
-
-
-def export_bodies(doc, bodies, output_path, export_name=""):
-    logger.debug(f"Available objects in document: {[obj.Name for obj in doc.Objects]}")
-    body_ids = body_specs_to_identifiers(bodies)
-    if not body_ids:
-        logger.error(f"No objects exported from '{output_path}'.")
-        return False
-    if not report_missing_bodies(doc, body_ids, export_name):
-        remove_stale_output(output_path)
-        return False
-    output_dir = os.path.dirname(output_path)
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-    for body_id in body_ids:
-        obj, body_name, body_label = resolve_object_identifier(doc, body_id)
-        body_label = export_label(obj, body_label)
-        logger.debug(f"Exporting shape from '{body_name}' (Label: {body_label})")
-        try:
-            # Calculate tessellation tolerance based on object size
-            # For small parts, we need finer tolerance for better quality
-            bbox = obj.Shape.BoundBox
-            max_dimension = max(bbox.XLength, bbox.YLength, bbox.ZLength)
-            # Use 0.1% of the largest dimension as tolerance (minimum 0.001mm)
-            tessellation_tolerance = max(0.001, max_dimension * 0.001)
-            logger.debug(
-                f"Object size: {max_dimension:.2f}mm, using tessellation tolerance: {tessellation_tolerance:.4f}mm"
-            )
-
-            # Generate filename with body label
-            output_base = str(output_path)
-            if output_base.endswith((".stl", ".3mf")):
-                output_base = output_base.rsplit(".", 1)[0]
-            # Sanitize label for filename
-            safe_label = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in body_label)
-            output_file = f"{output_base}-{safe_label}.stl"
-
-            logger.debug(f"Creating mesh from '{body_name}' with tessellation tolerance {tessellation_tolerance:.4f}mm")
-            mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
-            if mesh.CountFacets == 0:
-                raise ValueError("the mesh has 0 facets")
-            logger.info(f"Mesh created with {len(mesh.Facets)} facets")
-
-            # Write mesh to file
-            mesh.write(output_file)
-            logger.info(f"Exported '{body_label}' ({body_name}) to '{output_file}'")
-        except Exception as e:
-            logger.error(f"Export item '{export_name}': failed to export body '{body_id}' from '{doc.FileName}': {e}")
-            remove_stale_output(output_path)
-            return False
-    return True
 
 
 def export_full_doc(doc, output_path):
@@ -3545,23 +3495,20 @@ def main():
                     # Extract metadata from config item and environment
                     export_metadata = get_export_metadata(item, PROJECT_ROOT or os.getcwd())
 
-                    # Use template-based export if template is available
                     if resolved_template:
                         log_action(f"Using template: {os.path.basename(resolved_template)}")
-                        success = export_bodies_to_3mf_with_template(
-                            doc,
-                            bodies,
-                            output,
-                            resolved_template,
-                            keep_stl,
-                            stl_output_dir,
-                            export_name,
-                            metadata=export_metadata,
-                        )
                     else:
-                        # Fallback to STL export if no template available
-                        log_warning_msg("No template - exporting without template")
-                        success = export_bodies(doc, bodies, output, export_name)
+                        log_action("No template: the 3MF gets no slicer settings")
+                    success = export_bodies_to_3mf_with_template(
+                        doc,
+                        bodies,
+                        output,
+                        resolved_template,
+                        keep_stl,
+                        stl_output_dir,
+                        export_name,
+                        metadata=export_metadata,
+                    )
                 else:
                     log_action("Exporting full document")
                     success = export_full_doc(doc, output)
