@@ -377,6 +377,7 @@ repository needs a `README.md`.
 | `dry_run` | `true` | `true`: check the config only (`--dry-run --slicer-dry-run`), write no files, upload no artifact. Set `false` to export. |
 | `artifact_glob` | `prints/**` | Files to upload as the artifact `freecad-tools-artifacts`. |
 | `container_image` | `""` | Image that runs the export. Empty: the reference of the workflow selects it. See [Pinning](#pinning). |
+| `workflow_ref` | `""` | Only for `reusable-publish-release.yml`, which passes its own reference here. Do not set it. |
 | `runner` | `ubuntu-latest` | Runner label. |
 | `output_root` | `""` | `--output-root` for the export. Empty: the config or the project root decides. |
 | `techdraw_timeout` | `300` | TechDraw timeout in seconds (`FREECAD_TOOLS_TECHDRAW_TIMEOUT`). |

@@ -91,6 +91,8 @@ on:
 jobs:
   validate-release-readiness:
     runs-on: ${{ inputs.runner }}
+    outputs:
+      workflow_ref: ${{ job.workflow_ref }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -136,6 +138,7 @@ jobs:
       techdraw_timeout: ${{ inputs.techdraw_timeout }}
       artifact_glob: ${{ inputs.output_root }}/**
       container_image: ${{ inputs.container_image }}
+      workflow_ref: ${{ needs.validate-release-readiness.outputs.workflow_ref }}
       runner: ${{ inputs.runner }}
 
   publish-release:

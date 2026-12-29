@@ -44,6 +44,11 @@ on:
         required: false
         default: ""
         type: string
+      workflow_ref:
+        description: Set by reusable-publish-release.yml only. The workflow reference that selects the image.
+        required: false
+        default: ""
+        type: string
       runner:
         description: GitHub runner label (must provide FreeCAD for non-dry runs)
         required: false
@@ -135,8 +140,9 @@ jobs:
         shell: bash
         env:
           CONTAINER_IMAGE: ${{ inputs.container_image }}
-          # The ref of this file, as in "uses: <file>@<ref>". github.workflow_ref names the caller.
-          WORKFLOW_REF: ${{ job.workflow_ref }}
+          # The ref of this file, as in "uses: <file>@<ref>". github.workflow_ref names the caller. In a call from
+          # reusable-publish-release.yml, job.workflow_ref holds a commit, so that workflow passes its own ref.
+          WORKFLOW_REF: ${{ inputs.workflow_ref || job.workflow_ref }}
         run: |
           set -euo pipefail
           image="$CONTAINER_IMAGE"
