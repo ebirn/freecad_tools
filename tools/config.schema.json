@@ -34,8 +34,6 @@
     }
   },
   "$defs": {
-    "numeric": {"type": ["number", "string"], "pattern": "^\\s*[-+]?[0-9]*\\.?[0-9]+\\s*$"},
-    "vector3": {"type": ["array", "null"], "items": {"$ref": "#/$defs/numeric"}, "minItems": 3, "maxItems": 3},
     "offOrMapping": {"type": ["object", "boolean", "null"], "not": {"const": true}},
     "optionalString": {"type": ["string", "null"]},
     "optionalBoolean": {"type": ["boolean", "null"]},
@@ -70,7 +68,7 @@
       "properties": {
         "body": {"type": "string"},
         "rotation": {"$ref": "#/$defs/rotation"},
-        "position": {"$ref": "#/$defs/vector3"}
+        "position": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
       }
     },
     "bom": {

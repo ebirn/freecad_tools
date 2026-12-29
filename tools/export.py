@@ -52,6 +52,15 @@ def discover_config_file(project_root: Path):
     return None
 
 
+def _with_string_keys(node):
+    """Return node with all mapping keys as strings; YAML reads a bare `on:` as True, and jsonschema fails on it."""
+    if isinstance(node, dict):
+        return {str(key): _with_string_keys(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_with_string_keys(value) for value in node]
+    return node
+
+
 def validate_config_schema(config_path):
     """Validate a config file against config.schema.json; return 'path: message' strings."""
     import json
@@ -62,7 +71,7 @@ def validate_config_schema(config_path):
     schema = json.loads((Path(__file__).parent / "config.schema.json").read_text())
     with open(config_path, "rb") as f:  # yaml detects the encoding
         try:
-            config = yaml.safe_load(f)
+            config = _with_string_keys(yaml.safe_load(f))
         except yaml.YAMLError as exc:
             return [f"<root>: invalid YAML: {exc}"]
     errors = []

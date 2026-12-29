@@ -1470,12 +1470,13 @@ config has errors, the run writes nothing and exits with 1. It reports each prob
 Unknown keys are errors at the top level and in export items, with all their nested sections:
 `Config schema error: export[0].plat: unknown key (allowed: name, source, ...)`. Keys that start with `x-` are
 allowed there (for example `x-defaults: &defaults` for YAML anchors). `metadata`, `printables` and the macro
-sections can contain other keys.
+sections can contain other keys. YAML reads a bare `on:` or `yes:` as `True`, so the error names the key `True`.
 
-Rotation values must be numbers without quotes, and the `axis` must not be `[0, 0, 0]`.
+`rotation` and `position` values must be numbers without quotes. `position` needs three values, and the `axis`
+must not be `[0, 0, 0]`.
 
-The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid rotation, but
-they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
+The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid `rotation` or
+`position`, but they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
 
 For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
 client), add this first line to `.freecad_tools/config.yml`:

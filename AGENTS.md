@@ -131,8 +131,8 @@ TechDraw PDF export and screenshots need the FreeCAD GUI binary, not freecadcmd.
 
 `tools/export.py` validates the config with `validate_config_schema()` (jsonschema) in every mode that loads it,
 before FreeCAD starts. `--batch` starts `export.py` for each job, so each job has the check. `--doctor` has its
-own config check. `load_config()` rejects an invalid rotation itself, because `fc_export.py` can run without
-`export.py`.
+own config check. `load_config()` rejects an invalid `rotation` or `position` itself, because `fc_export.py`
+can run without `export.py`.
 
 A missing body, a body without shape, or a corrupt or unreadable `.FCStd` file (`check_fcstd_readable()`) fails
 the export and the dry run with a non-zero exit code. A failed item writes no 3MF and removes a 3MF left from
@@ -487,7 +487,7 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 | `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
 | `Config schema error: export[0].plat: unknown key (allowed: name, source, ...)` | Correct the key. Start your own keys with `x-`. |
 | `Config schema error: export[0].bodies[1].rotation: [0, 0] is too short` | Correct the value at that path: item 0 of `export`, entry 1 of its `bodies`. |
-| `Export item 'a': body 'Cube': invalid rotation [0, 90]: expected 3 numbers ...` | Correct `rotation`. This message comes from the pre-commit hooks, which do not check the schema. |
+| `Export item 'a': body 'Cube': invalid rotation [0, 90]: expected 3 numbers ...` | Correct `rotation` or `position`. This message comes from the pre-commit hooks, which do not check the schema. |
 | `Config file not found. Tried: .freecad_tools/config.yml, .freecad_tools/export.yml, export_config.yml` | Run from the repository root, or pass `--config PATH`. |
 | `FreeCAD interpreter not found. Checked paths:` | Run `--doctor`, then set `FREECAD_CMD`. |
 | `FreeCAD GUI binary not found. TechDraw PDF export requires the GUI binary.` | Set `FREECAD_GUI_BINARY`. |

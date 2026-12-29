@@ -186,6 +186,29 @@ def test_rejects_malformed_rotation(rotation):
     assert all(list(e.absolute_path)[:4] == ["export", 0, "bodies", 1] for e in errors)
 
 
+@pytest.mark.parametrize("position", [[10, 0], [], [1, 2, 3, 4], ["10", 0, 0], [None, 0, 0], 10, {"x": 10}], ids=str)
+@pytest.mark.parametrize("where", ["bodies", "documents"])
+def test_rejects_malformed_position(where, position):
+    bodies = [{"body": "Body", "position": position}]
+    extra = {"bodies": bodies} if where == "bodies" else {"documents": [{"source": "b.FCStd", "bodies": bodies}]}
+    errors = _errors(_valid_item(**extra))
+    assert errors
+    assert all("position" in e.absolute_path for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("line", "key"), [("on: 1", "True"), ("1: x", "1"), ("~: x", "None"), ("2024-01-01: x", "2024-01-01")]
+)
+def test_reports_key_that_is_not_a_string(tmp_path, line, key):
+    errors = _validate_text(tmp_path, f"export:\n  - source: a.FCStd\n    {line}\n")
+    assert len(errors) == 1
+    assert errors[0].startswith(f"export[0].{key}: unknown key (allowed: ")
+
+
+def test_metadata_accepts_key_that_is_not_a_string(tmp_path):
+    assert _validate_text(tmp_path, "export:\n  - source: a.FCStd\n    metadata: {2024: x, on: y}\n") == []
+
+
 @pytest.mark.parametrize("plate", [{}, {"size": [180]}, {"size": [180, 0]}, {"size": "180x180"}, [180, 180]])
 def test_rejects_malformed_plate(plate):
     config = _valid_item()

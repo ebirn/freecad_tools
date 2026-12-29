@@ -1406,8 +1406,8 @@ class TestParseBodySpecsAxisAngle:
         assert rotation == [45, 0, 0]
 
 
-class TestLoadConfigRotation:
-    """load_config() stops on an invalid rotation, also without the schema check of export.py (#86)."""
+class TestLoadConfigTransforms:
+    """load_config() stops on an invalid rotation or position, also without the schema check of export.py (#86)."""
 
     @pytest.fixture
     def load(self, tmp_path, monkeypatch):
@@ -1426,25 +1426,31 @@ class TestLoadConfigRotation:
         return _load
 
     @pytest.mark.parametrize(
-        ("rotation", "reason"),
+        ("key", "value", "reason"),
         [
-            ([0, 90], "expected 3 numbers"),
-            ([0, 0, "45"], "expected 3 numbers"),
-            ([0, 0, True], "expected 3 numbers"),
-            (45, "expected 3 numbers"),
-            ({"angle": 45}, "axis must be 3 numbers"),
-            ({"axis": [0, 0, 1]}, "angle must be a number"),
-            ({"axis": [0, 1], "angle": 45}, "axis must be 3 numbers"),
-            ({"axis": "z", "angle": 45}, "axis must be 3 numbers"),
-            ({"axis": [0, 0, "1"], "angle": 45}, "axis must be 3 numbers"),
-            ({"axis": [0, 0, 1], "angle": "90"}, "angle must be a number"),
-            ({"axis": [0, 0, 0], "angle": 45}, "axis must not be [0, 0, 0]"),
+            ("rotation", [0, 90], "expected 3 numbers"),
+            ("rotation", [0, 0, "45"], "expected 3 numbers"),
+            ("rotation", [0, 0, True], "expected 3 numbers"),
+            ("rotation", 45, "expected 3 numbers"),
+            ("rotation", {"angle": 45}, "axis must be 3 numbers"),
+            ("rotation", {"axis": [0, 0, 1]}, "angle must be a number"),
+            ("rotation", {"axis": [0, 1], "angle": 45}, "axis must be 3 numbers"),
+            ("rotation", {"axis": "z", "angle": 45}, "axis must be 3 numbers"),
+            ("rotation", {"axis": [0, 0, "1"], "angle": 45}, "axis must be 3 numbers"),
+            ("rotation", {"axis": [0, 0, 1], "angle": "90"}, "angle must be a number"),
+            ("rotation", {"axis": [0, 0, 0], "angle": 45}, "axis must not be [0, 0, 0]"),
+            ("position", [10, 0], "expected 3 numbers"),
+            ("position", [], "expected 3 numbers"),
+            ("position", ["10", 0, 0], "expected 3 numbers"),
+            ("position", [None, 0, 0], "expected 3 numbers"),
+            ("position", 10, "expected 3 numbers"),
+            ("position", {"x": 10}, "expected 3 numbers"),
         ],
         ids=str,
     )
     @pytest.mark.parametrize("where", ["bodies", "documents"])
-    def test_invalid_rotation_is_an_error(self, load, tmp_path, caplog, where, rotation, reason):
-        spec = {"body": "Lid", "rotation": rotation}
+    def test_invalid_transform_is_an_error(self, load, tmp_path, caplog, where, key, value, reason):
+        spec = {"body": "Lid", key: value}
         item = {"name": "box", "source": "a.FCStd", "body_source": "config", "bodies": ["Base"], "output": "box.3mf"}
         if where == "bodies":
             item["bodies"] = ["Base", spec]
@@ -1456,13 +1462,19 @@ class TestLoadConfigRotation:
             load(item)
 
         assert exc.value.code == 1
-        assert "Export item 'box': body 'Lid': invalid rotation" in caplog.text
+        assert f"Export item 'box': body 'Lid': invalid {key}" in caplog.text
         assert reason in caplog.text
         assert not (tmp_path / "box.3mf").exists()
 
     @pytest.mark.parametrize("rotation", [None, [0, 0, 0], [0, 45.5, 0], {"axis": [0, 0, -1], "angle": 0}], ids=str)
     def test_valid_rotation_loads(self, load, rotation):
         bodies = ["Base", {"body": "Lid", "rotation": rotation}]
+        exports = load({"name": "box", "source": "a.FCStd", "body_source": "config", "bodies": bodies})
+        assert exports[0]["bodies"] == bodies
+
+    @pytest.mark.parametrize("position", [None, [0, 0, 0], [-10, 0.5, 0]], ids=str)
+    def test_valid_position_loads(self, load, position):
+        bodies = ["Base", {"body": "Lid", "position": position}]
         exports = load({"name": "box", "source": "a.FCStd", "body_source": "config", "bodies": bodies})
         assert exports[0]["bodies"] == bodies
 

@@ -17,6 +17,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - An invalid `rotation` is an error: a wrong number of values, a value that is not a number (also a number in
   quotes), a missing `axis` or `angle`, or the axis `[0, 0, 0]`. Before, the export wrote the 3MF without the
   rotation and exited 0 (#86).
+- An invalid `position` is an error: a wrong number of values, or a value that is not a number (also a number in
+  quotes). Before, the export wrote the 3MF with the part unmoved and exited 0 (#86).
 - The schema accepts an empty value for optional keys, for example `rotation:` or `documents:`. Before,
   `--dry-run` rejected some of them, but the export accepted them (#86).
 
