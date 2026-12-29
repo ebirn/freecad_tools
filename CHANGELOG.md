@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-30
+
 ### Added
 
 - `freecad-export --inspect FILE.FCStd [--json]` lists the names that a config can use: bodies and other shapes with
