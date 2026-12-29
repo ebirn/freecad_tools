@@ -32,6 +32,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
   no name matched: the export wrote an empty BOM CSV. In v0.9.0, the name of an assembly failed with `not found`.
 
+### Fixed
+
+- Screenshots show only the bodies and the background. Before, the FreeCAD navigation cube and the axis cross covered
+  a part of each image. The FreeCAD preferences do not change (#115).
+- A screenshot of a link or a body in a hidden assembly shows the part. Before, the image was empty and the run
+  exited 0 (#114).
+- If a body draws nothing in the 3D view, the run writes no screenshot of it, names the item and the body, and
+  exits 1. An example is a whole assembly as body. Before, the run wrote an empty image and exited 0 (#114).
+- A screenshot of a PartDesign body shows only its final shape. Before, an item without `techdraw` in
+  `--gui-session item` also showed the sketches of the body.
+
 ## [v0.9.0] - 2026-12-29
 
 ### Changed

@@ -1176,6 +1176,8 @@ export:
 Notes:
 - Screenshots need the FreeCAD GUI binary, not `freecadcmd`.
 - If a screenshot fails, the rest of the export continues.
+- An assembly as a whole cannot be a body of a screenshot: the run reports an error. Name the bodies or the links in
+  the assembly.
 
 ---
 
