@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.8.1] - 2026-12-29
+
 ### Changed
 
 - The package is on PyPI: install it with `pip install freecad-tools`. Before, the README gave a
