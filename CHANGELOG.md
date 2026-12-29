@@ -9,6 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The package is on PyPI: install it with `pip install freecad-tools`. Before, the README gave a
   `pip install git+https://...` command.
+- The PyPI project page shows a short description with links to the README and the changelog. Before, it showed
+  the whole README.
 
 ### Fixed
 
