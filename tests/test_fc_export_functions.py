@@ -3501,14 +3501,37 @@ class TestGuiBatchScripts:
     @pytest.mark.parametrize("composite", [True, False])
     def test_takes_the_3d_view_behind_an_active_techdraw_page(self, tmp_path, script, composite):
         """With a TechDraw page in the document, the active view has no saveImage (#109)."""
-        tip, body, other = _StubObj("Pad"), _StubObj("Body"), _StubObj("Other")
+        view = MagicMock()
+        result, visible = self._run(tmp_path, script, view, composite=composite)
+        assert result["success"] is True, result
+        assert (tmp_path / "Body_isometric.png").exists()
+        assert visible == [["Pad", "Body", "Assembly"]]
+        view.setAxisCross.assert_called_once_with(False)
+        view.setCornerCrossVisible.assert_called_once_with(False)
+        view.getViewer().setEnabledNaviCube.assert_called_once_with(False)
+
+    @pytest.mark.parametrize("script", ["gui_batch_run.py", "gui_batch_export.py"])
+    def test_body_that_draws_nothing_gives_an_error_and_no_image(self, tmp_path, script):
+        """An empty image is not saved, and the error names the body (#114)."""
+        result, visible = self._run(tmp_path, script, MagicMock(), drawn=False)
+        shots = (result["results"]["demo"] if "results" in result else result)["screenshots"]
+        assert shots["success"] is False
+        assert shots["error"] == "body 'Body' (Body) draws nothing in the 3D view"
+        assert visible == []
+
+    @staticmethod
+    def _run(tmp_path, script, view, composite=True, drawn=True):
+        """Run script for a body in a hidden assembly; return its result and the visible objects of each image."""
+        tip, body, other, assembly = (_StubObj(name) for name in ("Pad", "Body", "Other", "Assembly"))
         body.Tip = tip
-        for obj in (tip, body, other):
+        doc = _StubDoc([tip, body, other, assembly])
+        for obj in doc.Objects:
             obj.ViewObject = MagicMock(Visibility=False)
-        doc = _StubDoc([tip, body, other])
+            obj.ViewObject.getBoundingBox.return_value.isValid.return_value = drawn
+            obj.getParentGeoFeatureGroup = lambda: None
+        body.getParentGeoFeatureGroup = lambda: assembly
         visible = []
 
-        view = MagicMock()
         view.saveImage.side_effect = lambda path, *_args: (
             visible.append([obj.Name for obj in doc.Objects if obj.ViewObject.Visibility]),
             Path(path).write_text("image", encoding="utf-8"),
@@ -3532,7 +3555,4 @@ class TestGuiBatchScripts:
         ):
             runpy.run_path(str(_tools_dir / script))
 
-        result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
-        assert result["success"] is True, result
-        assert (tmp_path / "Body_isometric.png").exists()
-        assert visible == [["Pad", "Body"]]
+        return json.loads((tmp_path / "result.json").read_text(encoding="utf-8")), visible

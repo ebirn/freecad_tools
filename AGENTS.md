@@ -167,6 +167,7 @@ an earlier run.
 | `tools/printables.py` | Printables package: Markdown to HTML and text, metadata JSON, zip |
 | `tools/techdraw_export.py`, `tools/techdraw_pdf.py` | TechDraw page export, PDF merge and cover page |
 | `tools/body_screenshot.py` | GUI screenshot rendering |
+| `tools/screenshot_view.py` | 3D view setup for all three screenshot scripts: hides overlays, shows only the bodies |
 | `tools/bom_utils.py` | BOM CSV writing (assembly, spreadsheet, parts sources) |
 | `tools/git_utils.py` | git commit, branch and tag metadata for the 3MF |
 | `tools/gcode_bounds.py` | XY bounds of sliced G-code (binary-safe) |
@@ -246,7 +247,8 @@ Files:
   from `gui_doc.mdiViewsOfType("Gui::View3DInventor")`.
 - After `closeDocument()` of a document with a TechDraw page, the next `exportPageAsPdf()` in the same process
   can crash FreeCAD.
-- A `PartDesign::Body` draws nothing while its `Tip` is hidden.
+- A `PartDesign::Body` draws nothing while its `Tip` is hidden. An object draws nothing while its assembly, part or
+  body is hidden.
 - `sys.exit()` can leave a GUI subprocess running. Call `os._exit()` after the result file is written.
 - FreeCAD can load a truncated `.FCStd` in part without an error. Check the zip archive before
   `FreeCAD.open()` (see `check_fcstd_readable()`).

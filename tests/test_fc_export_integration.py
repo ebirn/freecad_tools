@@ -730,11 +730,11 @@ class TestOutputRootEndToEnd:
                 "generated/prints/Drawing.3mf",
                 "generated/prints/Shots.3mf",
             ], mode
-            # The left part of the sphere is outside the navigation cube; an empty image is near white there (#109)
+            # An empty image is near white in the centre (#109)
             image = pytest.importorskip("PIL.Image").open(
                 tmp_path / mode / "generated" / "docs" / "images" / "Sphere_isometric.png"
             )
-            assert max(image.convert("RGB").getpixel((140, 180))) < 220, mode
+            assert max(image.convert("RGB").getpixel((200, 150))) < 220, mode
         assert set(glob.glob(pages_pattern)) == pages_before
 
     @skip_if_no_freecad
@@ -857,6 +857,46 @@ class TestOutputRootEndToEnd:
         assert metadata["Material"] == "PETG"
         assert metadata["GitCommitFull"] == commit.strip()
         assert metadata["GitBranch"] == "main"
+
+    @skip_if_no_freecad
+    @pytest.mark.parametrize("mode", ["item", "run"])
+    def test_screenshots_show_only_the_bodies(self, tmp_path, example_fcstd_file, mode):
+        """No navigation cube and no axis cross (#115); a link in a hidden assembly is drawn (#114)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        image_module = pytest.importorskip("PIL.Image")
+        # With techdraw, item mode renders in gui_batch_export.py, without it in body_screenshot.py
+        config = "export:\n" + "".join(
+            f"  - {{name: {name}, source: {example_fcstd_file}, bodies: [Cube, Body001], screenshot_source: export,\n"
+            f"     screenshots: {{enabled: true, output_dir: {name}, resolution: [400, 300], composite: false}}{extra}}}\n"
+            for name, extra in (("Shots", ""), ("Both", ", techdraw_source: all, techdraw: {output_dir: docs}"))
+        )
+        files = self._run_export(tmp_path, config, "--gui-session", mode, "--gui-only")
+        images = [f for f in files if f.endswith(".png")]
+        assert images == [f"{d}/{b}_isometric.png" for d in ("Both", "Shots") for b in ("Cube001", "Sphere")]
+        for name in images:
+            image = image_module.open(tmp_path / name).convert("RGB")
+            assert max(image.getpixel((200, 150))) < 220, name
+            # The bodies end left of x=330, the overlays do not. A background gradient is vertical.
+            for y in range(300):
+                assert len({image.getpixel((x, y)) for x in range(330, 400)}) == 1, (name, y)
+
+    @skip_if_no_freecad
+    def test_screenshot_of_an_object_that_draws_nothing_fails_run(self, tmp_path, example_fcstd_file):
+        """The error names the item and the body; before, the run wrote an empty image and exited 0 (#114)."""
+        if not fc_export._find_freecad_gui_binary():
+            pytest.skip("FreeCAD GUI binary not found")
+        config = (
+            "export:\n"
+            f"  - {{name: Shots, source: {example_fcstd_file}, bodies: [Assembly], screenshot_source: export,\n"
+            "     screenshots: {enabled: true, output_dir: images}}\n"
+        )
+        result = self._run_export_process(tmp_path, config, "--gui-only")
+        output = result.stdout + result.stderr
+        assert result.returncode == 1, output[-2000:]
+        assert "Export item 'Shots': screenshot" in output
+        assert "body 'Assembly' (Assembly) draws nothing in the 3D view" in output
+        assert not (tmp_path / "images" / "Assembly_isometric.png").exists()
 
     @skip_if_no_freecad
     def test_run_mode_survives_two_techdraw_items_of_one_document(self, tmp_path, example_fcstd_file):
