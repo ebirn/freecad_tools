@@ -1038,7 +1038,7 @@ def _pull_image(tmp_path, ref, container_image="", images=()):
     """Run the pull step; returns the result and the image that the next steps use."""
     steps = yaml.safe_load(BUILD_WORKFLOW.read_text())["jobs"]["build-3mf-artifacts"]["steps"]
     step = next(s for s in steps if s.get("name") == "Pull container image")
-    assert step["env"]["WORKFLOW_REF"] == "${{ inputs.workflow_ref || job.workflow_ref }}"
+    assert step["env"].pop("WORKFLOW_REF") == "${{ inputs.workflow_ref || job.workflow_ref }}"
     (tmp_path / "gh-state.json").write_text(json.dumps({"images": dict.fromkeys(images, "sha256:x")}))
     github_env = tmp_path / "github-env"
     github_env.write_text("")
