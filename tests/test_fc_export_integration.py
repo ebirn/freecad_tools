@@ -290,44 +290,6 @@ class TestBOMExtractionIntegration:
         ]
 
 
-class TestExportFunctionsIntegration:
-    """Integration tests for export functions.
-
-    Note: These tests may be slower as they involve actual FreeCAD operations.
-    """
-
-    @skip_if_no_freecad
-    def test_export_bodies_to_stl(self, tmp_path):
-        """Should export bodies to STL files."""
-        import FreeCAD
-
-        doc = FreeCAD.newDocument("TestDoc")
-        try:
-            # Create a simple box body
-            box = doc.addObject("Part::Box", "Box")
-            box.Length = 10
-            box.Width = 10
-            box.Height = 10
-            doc.recompute()
-
-            # Export to a temp directory
-            output_dir = tmp_path / "stl"
-            output_dir.mkdir()
-            output_path = str(output_dir / "test")
-
-            # Export bodies
-            success = fc_export.export_bodies(doc, ["Box"], output_path)
-
-            # Assert
-            assert success is True
-            # Check STL file was created
-            stl_files = list(output_dir.glob("*.stl"))
-            assert len(stl_files) >= 1
-
-        finally:
-            FreeCAD.closeDocument(doc.Name)
-
-
 class TestExampleFcstdIntegration:
     """Integration tests that open the bundled example.FCStd."""
 

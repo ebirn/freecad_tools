@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An export without a template writes the 3MF, with `rotation` and `position` applied. Before, a package
+  installed with pip wrote only STL files and exited 1, because the default template is not in the wheel (#100).
+- A template that exists only in `.freecad_tools/` is found. Before, the lookup used the current directory, not
+  the project root (#100).
+
 ## [v0.8.1] - 2026-12-29
 
 ### Changed
