@@ -2,7 +2,6 @@
 name = "freecad-tools"
 version = "0.8.0"
 description = "Export FreeCAD designs to 3MF format for 3D printing"
-readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
@@ -19,6 +18,37 @@ freecad-export = "tools.export:main"
 [project.urls]
 Homepage = "https://github.com/ebirn/freecad_tools"
 Repository = "https://github.com/ebirn/freecad_tools"
+Documentation = "https://github.com/ebirn/freecad_tools#readme"
+Changelog = "https://github.com/ebirn/freecad_tools/blob/main/CHANGELOG.md"
+
+# The PyPI page shows this text. The full documentation is README.md, which is too long for that page.
+[project.readme]
+content-type = "text/markdown"
+text = """
+# freecad-tools
+
+Export FreeCAD (`.FCStd`) designs to 3MF print plates for PrusaSlicer and OrcaSlicer, from the command line or
+in CI. One YAML config file lists the bodies of each plate.
+
+The tool also exports TechDraw pages to PDF, renders screenshots, writes BOM CSV files, slices with PrusaSlicer
+or OrcaSlicer, and checks that the parts fit the print bed. Reusable GitHub workflows build and publish the
+outputs for your repository.
+
+## Install
+
+```bash
+pip install freecad-tools
+freecad-export --doctor
+```
+
+The export needs FreeCAD on the same machine. `--doctor` reports what is missing.
+
+## Documentation
+
+- [README](https://github.com/ebirn/freecad_tools#readme): configuration, command line, GitHub workflows
+- [Changelog](https://github.com/ebirn/freecad_tools/blob/main/CHANGELOG.md)
+- [Issues](https://github.com/ebirn/freecad_tools/issues)
+"""
 
 [project.optional-dependencies]
 dev = [
