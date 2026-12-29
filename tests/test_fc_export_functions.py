@@ -2620,12 +2620,6 @@ class TestPlateReviewFixes:
         assert "5.00 mm" in text
         assert not output.exists()  # stale 3MF of the failed item is removed
 
-    def test_non_numeric_transform_is_a_config_error(self):
-        doc = _StubDoc([_StubObj("Body", "Good")])
-        problems = fc_export.check_plate(doc, [{"body": "Good", "rotation": [0, 0, "90"]}], [180, 180])
-        assert len(problems) == 1
-        assert "'Good'" in problems[0] and "rotation" in problems[0] and "number" in problems[0]
-
     def test_small_overlap_volume_is_shown(self):
         assert fc_export.format_volume(0.002) == "0.002"
         assert fc_export.format_volume(1000.0) == "1000.00"

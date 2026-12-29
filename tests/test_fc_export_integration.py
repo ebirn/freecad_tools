@@ -5,7 +5,8 @@ These tests require FreeCAD to be installed and available.
 They test functions that interact with FreeCAD documents and objects.
 
 Tests requiring FreeCAD are skipped when FreeCAD is not available
-using pytest.mark.skipif.
+using pytest.mark.skipif. With FREECAD_TOOLS_REQUIRE_FREECAD=1 (set in CI)
+the collection of this file fails instead.
 """
 
 import json
@@ -51,8 +52,16 @@ def _freecad_available():
         return False
 
 
+def _freecad_missing():
+    """Skip condition; raises if the environment requires FreeCAD, so that CI cannot skip these tests."""
+    missing = not _freecad_available()
+    if missing and os.environ.get("FREECAD_TOOLS_REQUIRE_FREECAD") == "1":
+        raise RuntimeError("FREECAD_TOOLS_REQUIRE_FREECAD=1, but FreeCAD is not available")
+    return missing
+
+
 # Skip decorator for FreeCAD-dependent tests
-skip_if_no_freecad = pytest.mark.skipif(not _freecad_available(), reason="FreeCAD not available")
+skip_if_no_freecad = pytest.mark.skipif(_freecad_missing(), reason="FreeCAD not available")
 
 
 class TestFindExportableBodiesIntegration:
