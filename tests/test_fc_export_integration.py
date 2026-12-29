@@ -877,9 +877,10 @@ class TestOutputRootEndToEnd:
         for name in images:
             image = image_module.open(tmp_path / name).convert("RGB")
             assert max(image.getpixel((200, 150))) < 220, name
-            # The bodies end left of x=330, the overlays do not. A background gradient is vertical.
+            # The bodies end left of x=330, the overlays do not. A background gradient is vertical, and Mesa dithers it.
             for y in range(300):
-                assert len({image.getpixel((x, y)) for x in range(330, 400)}) == 1, (name, y)
+                extrema = image.crop((330, y, 400, y + 1)).getextrema()
+                assert max(high - low for low, high in extrema) <= 4, (name, y, extrema)
 
     @skip_if_no_freecad
     def test_screenshot_of_an_object_that_draws_nothing_fails_run(self, tmp_path, example_fcstd_file):
