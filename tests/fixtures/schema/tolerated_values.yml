@@ -8,20 +8,43 @@ export:
     body_source:
     bodies:
       - Body
-      - rotation: [0, 0, 1]
-      - body: Body
-        rotation: {axis: [0, 0, 1], angle: "90"}
     template:
     output:
     stl_output_dir:
     keep_stl:
     techdraw_source:
     screenshot_source:
+    documents:
     techdraw: false
     bom: false
     slicer: false
     metadata: false
     screenshots: false
+  - <<: *defaults
+    name: empty nested values
+    body_source: config
+    bodies:
+      - body: Body
+        rotation:
+        position:
+    documents:
+      - {source: part.FCStd, bodies: [Body], x-note: an extension key}
+    plate:
+    techdraw_source: all
+    techdraw: {pages: , output_dir: , instructions: }
+    screenshot_source: export
+    screenshots: {enabled: , output_dir: , bodies: }
+    bom: {assembly: , output: , spreadsheet_name: , fields: }
+    slicer:
+      enabled:
+      binary:
+      output_dir:
+      run_after_export:
+      dry_run:
+      use_config_bundle:
+      config_bundle:
+      prusa: {printer_profile: , print_profile: , material_profile: }
+      orca:
 macros:
   generate_variant_configs:
     parameters:

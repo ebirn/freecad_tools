@@ -795,7 +795,7 @@ warning:
 | Axis/angle rotation `rotation: {axis: [x, y, z], angle: deg}` | Supported | v0.3.0 |
 | `bom:` as a single mapping | Supported | v0.2.0 |
 | `bom:` as a list of mappings | Supported | v0.3.0 |
-| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list. `--dry-run` reports a schema error | v0.6.0 |
+| `generate_variant_configs` `param1_name`/`param1_values` | Removed: generates nothing, prints a message that names the `parameters` list. Every `freecad-export` run fails with a schema error | v0.6.0 |
 
 ---
 
@@ -1462,11 +1462,21 @@ MyProject/
 
 ### Configuration Schema
 
-The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. `--dry-run` also validates
-the config against the schema and reports each problem with its location, for example
-`Config schema error: export[0].bodies[2].rotation: 'angle' is a required property`. Unknown top-level keys are
-errors, except extension keys that start with `x-` (for example `x-defaults: &defaults` for YAML anchors).
-Export items and macro sections can contain unknown keys.
+The JSON Schema `tools/config.schema.json` (draft 2020-12) describes this file. Every `freecad-export` run
+that uses the config validates it against the schema before FreeCAD starts. Only `--doctor` does not. If the
+config has errors, the run writes nothing and exits with 1. It reports each problem with its location, for example
+`Config schema error: export[0].bodies[2].rotation: 'angle' is a required property`.
+
+Unknown keys are errors at the top level and in export items, with all their nested sections:
+`Config schema error: export[0].plat: unknown key (allowed: name, source, ...)`. Keys that start with `x-` are
+allowed there (for example `x-defaults: &defaults` for YAML anchors). `metadata`, `printables` and the macro
+sections can contain other keys. YAML reads a bare `on:` or `yes:` as `True`, so the error names the key `True`.
+
+`rotation` and `position` values must be numbers without quotes. `position` needs three values, and the `axis`
+must not be `[0, 0, 0]`.
+
+The [Git hooks](#1-automatic-exports-with-git-hooks) do not check the schema. They stop on an invalid `rotation` or
+`position`, but they ignore unknown keys. Run `freecad-export --dry-run` after each config change.
 
 For completion and validation in an editor (VS Code with the YAML extension, or any yaml-language-server
 client), add this first line to `.freecad_tools/config.yml`:

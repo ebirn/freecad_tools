@@ -66,6 +66,7 @@ class TestExportMainPassthrough:
             ),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit) as mock_exit,
         ):
             mock_run.return_value.returncode = 0
@@ -84,6 +85,7 @@ class TestExportMainPassthrough:
             patch.object(sys, "argv", ["export.py", "--list-exports", "--name", "Demo"]),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit),
         ):
             mock_run.return_value.returncode = 0
@@ -163,6 +165,7 @@ class TestExportMainPassthrough:
             patch.object(sys, "argv", ["export.py", "--slicer-dry-run"]),
             patch("export.subprocess.run") as mock_run,
             patch("export.Path.exists", return_value=True),
+            patch("export.validate_config_schema", return_value=[]),
             patch("export.sys.exit", side_effect=SystemExit),
         ):
             mock_run.return_value.returncode = 0
