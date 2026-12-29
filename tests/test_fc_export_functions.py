@@ -2272,7 +2272,7 @@ class TestInspect:
         parent = _StubObj("Assembly", "Asm", shape=False, type_id="Assembly::AssemblyObject")
         boms = [_StubObj(n, shape=False, type_id="Assembly::BomObject") for n in ("Bom", "Bom001")]
         for bom in boms:
-            bom.Parent = parent
+            bom.getParentGeoFeatureGroup = lambda: parent
         page = _StubObj("Page", "My Drawing", shape=False, type_id="TechDraw::DrawPage")
         sheet = _StubObj("Sheet", "BOM", shape=False, type_id="Spreadsheet::Sheet")
         doc = _StubDoc([page, sheet, parent, *boms])
@@ -2479,7 +2479,8 @@ class TestDryRunChecksNames:
             }
         ]
         bom_obj = _StubObj("BOM001", type_id="Assembly::BomObject")
-        bom_obj.Parent = _StubObj("Assembly", "Asm", type_id="Assembly::AssemblyObject")
+        assembly = _StubObj("Assembly", "Asm", type_id="Assembly::AssemblyObject")
+        bom_obj.getParentGeoFeatureGroup = lambda: assembly
         objects = [
             _StubObj("Body", "Good"),
             _StubObj("Spreadsheet", "Parts", type_id="Spreadsheet::Sheet"),

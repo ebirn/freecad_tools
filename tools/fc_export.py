@@ -1432,20 +1432,27 @@ def find_missing_typed(doc, names, type_id):
     ]
 
 
-def bom_assembly_objects(doc):
-    """Return each Assembly::BomObject and its parent assembly, the objects that bom.assembly can name."""
-    found = {}
+def bom_objects(doc):
+    """Return (Assembly::BomObject, objects that bom.assembly can name for it): the BOM itself and its assembly."""
+    found = []
     for obj in doc.Objects:
         if "BomObject" in str(getattr(obj, "TypeId", "")):
-            for candidate in (obj, getattr(obj, "Parent", None)):
-                if candidate is not None:
-                    found.setdefault(candidate.Name, candidate)
-    return list(found.values())
+            assembly = obj.getParentGeoFeatureGroup()
+            found.append((obj, [obj, assembly] if assembly else [obj]))
+    return found
+
+
+def find_bom_object(doc, assembly_name=None):
+    """Return the first BomObject, or the first one whose Name, Label or assembly matches assembly_name."""
+    for bom, named in bom_objects(doc):
+        if not assembly_name or any(assembly_name in (obj.Name, obj.Label) for obj in named):
+            return bom
+    return None
 
 
 def find_missing_bom_assembly(doc, assembly_name):
-    """Return a problem list if no Assembly::BomObject matches assembly_name, as extract_bom_from_assembly does."""
-    if any(assembly_name in (obj.Name, getattr(obj, "Label", None)) for obj in bom_assembly_objects(doc)):
+    """Return a problem list if extract_bom_from_assembly() finds no BOM for assembly_name."""
+    if find_bom_object(doc, assembly_name):
         return []
     return [f"'{assembly_name}' not found (no Assembly::BomObject in or named like that assembly)"]
 
@@ -1545,7 +1552,7 @@ def inspect_document(doc):
         "objects": objects,
         "techdraw_pages": typed("TechDraw::DrawPage"),
         "spreadsheets": typed("Spreadsheet::Sheet"),
-        "assemblies": [names(obj) for obj in bom_assembly_objects(doc)],
+        "assemblies": list({obj.Name: names(obj) for _, named in bom_objects(doc) for obj in named}.values()),
         "ambiguous": ambiguous,
     }
 
@@ -3184,33 +3191,7 @@ def extract_bom_from_assembly(doc, custom_fields=None, assembly_name=None):
         custom_fields = []
 
     try:
-        # Find Assembly::BomObject
-        bom_obj = None
-        for obj in doc.Objects:
-            if hasattr(obj, "TypeId") and "BomObject" in obj.TypeId:
-                # If assembly_name is specified, match against Name or Label
-                if assembly_name:
-                    obj_name = obj.Name
-                    obj_label = obj.Label if hasattr(obj, "Label") else None
-                    # Try to find the parent assembly of this BomObject
-                    # BomObject is typically a child of an Assembly object
-                    if hasattr(obj, "Parent"):
-                        parent_obj = obj.Parent
-                        parent_name = parent_obj.Name if hasattr(parent_obj, "Name") else None
-                        parent_label = parent_obj.Label if hasattr(parent_obj, "Label") else None
-                        # Match against parent assembly name or label
-                        if parent_name == assembly_name or parent_label == assembly_name:
-                            bom_obj = obj
-                            break
-                        # Also check if the BomObject itself matches
-                        elif obj_name == assembly_name or obj_label == assembly_name:
-                            bom_obj = obj
-                            break
-                else:
-                    # No specific assembly requested, use first found (backward compatible)
-                    bom_obj = obj
-                    break
-
+        bom_obj = find_bom_object(doc, assembly_name)
         if bom_obj is None:
             if assembly_name:
                 logger.info(f"No Assembly::BomObject found for assembly '{assembly_name}' in document")

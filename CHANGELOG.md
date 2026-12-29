@@ -17,6 +17,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.9.0`. Before, they
   pinned `v0.8.2`.
 
+### Fixed
+
+- `bom.assembly` finds the BOM of the assembly with that Name or Label, or the BOM with that Name or Label. Before,
+  no name matched: up to v0.8.2 the export wrote an empty BOM CSV, and v0.9.0 failed with `not found`.
+
 ## [v0.9.0] - 2026-12-29
 
 ### Changed

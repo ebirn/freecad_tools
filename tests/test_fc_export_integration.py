@@ -1332,10 +1332,6 @@ class TestMultiDocumentIntegration:
         assert not (tmp_path / "Kit.3mf").exists()
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
 class TestInspectIntegration:
     """Run tools/export.py --inspect on real documents (#88)."""
 
@@ -1409,3 +1405,22 @@ class TestInspectIntegration:
         assert run.returncode == 0, run.stderr[-2000:]
         assert "body 'Sphere' is ambiguous" in run.stderr
         assert "Sphere001 (Sphere), not Sphere (Body001)" in run.stderr
+
+
+@skip_if_no_freecad
+@pytest.mark.parametrize("name", ["Assembly", "Bill_of_Materials"])
+def test_bom_assembly_finds_the_bom_by_the_assembly_or_its_own_name(name, examples_dir, tmp_path):
+    """FreeCAD objects have no Parent attribute, so a stub with one does not prove this."""
+    config = (
+        f"export:\n  - name: a\n    source: {examples_dir / 'example_techdraw.FCStd'}\n"
+        "    body_source: config\n    bodies: [Body]\n"
+        f"    bom: {{source: assembly, assembly: {name}, output: bom.csv}}\n"
+    )
+    run = TestOutputRootEndToEnd._run_export_process(tmp_path / "p", config)
+    assert run.returncode == 0, run.stderr[-2000:]
+    rows = next((tmp_path / "p").rglob("bom.csv")).read_text(encoding="utf-8").splitlines()
+    assert len(rows) > 1
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
