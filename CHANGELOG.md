@@ -47,9 +47,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   replaces the assets.
 - `release.yml` reads the `release_tag` input from the environment and passes the repository to `gh`. Before,
   the input was expanded into the script, and `gh` had no repository because the job has no checkout.
-
-### Fixed
-
 - 3MF files now contain the git metadata and the config `metadata` entries. Before, lib3mf 2.x rejected every
   entry, so none was written, and the export logged only a warning. Names of the 3MF core specification (for
   example `Title`) have no namespace; all other names are in `https://github.com/ebirn/freecad_tools/3mf/metadata`.

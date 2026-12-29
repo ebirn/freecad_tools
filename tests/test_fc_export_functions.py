@@ -37,6 +37,13 @@ sys.path.insert(0, str(_tools_dir))
 import fc_export  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _fresh_missing_outputs():
+    """missing_outputs is module state: an entry left by one test would make a later main() exit 1."""
+    with patch.object(fc_export, "missing_outputs", []):
+        yield
+
+
 def _write_stub_fcstd(path):
     """Write a minimal intact zip, so the stdlib FCStd check passes when FreeCAD.open is mocked."""
     with zipfile.ZipFile(path, "w") as archive:
@@ -2918,11 +2925,6 @@ def _error_text(mock_error):
 
 class TestMissingOutputsFailRun:
     """A configured output that was not produced fails the run with a non-zero exit code (#51)."""
-
-    @pytest.fixture(autouse=True)
-    def _fresh_missing_outputs(self):
-        with patch.object(fc_export, "missing_outputs", []):
-            yield
 
     def _techdraw_item(self, tmp_path, name="demo"):
         return {"name": name, "source": "x.FCStd", "techdraw": {"output_dir": str(tmp_path / "docs")}}
