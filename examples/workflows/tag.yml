@@ -1,7 +1,7 @@
 # Versioned release for a FreeCAD project that uses freecad_tools.
 # Copy to .github/workflows/tag.yml and change the project name and the paths.
 # Runs when you push a v* tag, or by hand with a release tag.
-# @main: see the comment in nightly.yml.
+# Pinned to v0.7.0: see the comment in nightly.yml.
 name: Tagged Release
 
 "on":
@@ -21,8 +21,9 @@ permissions:
 
 jobs:
   publish:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@main
+    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@v0.7.0
     with:
+      container_image: ghcr.io/ebirn/freecad_tools:freecad-v0.7.0
       config_path: .freecad_tools/config.yml
       gui_session: run
       is_rolling_release: false

@@ -78,8 +78,6 @@ shows `missing`, follow its hint. Reference:
 [Option 2: Clone and install from source](#option-2-clone-and-install-from-source),
 [Diagnosing setup issues](#diagnosing-setup-issues).
 
-The release `v0.6.0` has no `--doctor` option. The clone is on `main`, which has it.
-
 ### Step 2: Export locally
 
 Run these commands in the root of your project repository. In these steps, `freecad-export` stands for
@@ -163,14 +161,13 @@ Expected result: a release `v1.0.0` with the assets `<bundle_name>-v1.0.0.zip` a
 
 Your repository refers to `freecad_tools` in three places:
 
-| Place | Value now | After a release newer than `v0.6.0` |
-| --- | --- | --- |
-| `uses:` in the workflows | `@main` | `@vX.Y.Z` |
-| `container_image:` in the workflows | not set (`freecad-latest`) | `ghcr.io/ebirn/freecad_tools:freecad-vX.Y.Z` |
-| `rev:` in `.pre-commit-config.yaml` | `v0.6.0` | `vX.Y.Z` |
+| Place | Value in the examples |
+| --- | --- |
+| `uses:` in the workflows | `@v0.7.0` |
+| `container_image:` in the workflows | `ghcr.io/ebirn/freecad_tools:freecad-v0.7.0` |
+| `rev:` in `.pre-commit-config.yaml` | `v0.7.0` |
 
-Change the workflow reference and `container_image` together. There is no container image for `v0.6.0`,
-so the workflows use `@main` until a newer release exists. Reference: [Pinning](#pinning).
+Change the workflow reference and `container_image` together. Reference: [Pinning](#pinning).
 
 ### Upgrade freecad_tools
 
@@ -300,7 +297,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.5.0`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.7.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -424,9 +421,8 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 
 #### Pinning
 
-The examples use `@main`. For stable pipelines, pin to a tag or a commit SHA. Do not pin to `v0.6.0`: it
-fails when `bundle_paths` contains a directory (fixed on `main`, #57), and the registry has no image for it.
-Pin when a release after `v0.6.0` exists.
+The examples pin to the release `v0.7.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
+directory (#57), and the registry has no image for it.
 
 The workflow reference alone does not pin the tool. `container_image` defaults to `freecad-latest`, which
 changes with every push to the default branch. To pin, set both to the same version:
@@ -440,12 +436,15 @@ jobs:
       # other inputs as in examples/workflows/nightly.yml
 ```
 
-`examples/workflows/ci.yml` needs the same two changes: `@vX.Y.Z` and `container_image`.
+`examples/workflows/ci.yml` needs the same two values: `@vX.Y.Z` and `container_image`.
+
+To follow the development version, use `@main` and leave `container_image` unset. Both then change with
+every push to `main`.
 
 To pin to a commit, use `@<full commit SHA>` and `freecad-<first 7 characters of the SHA>`.
 An image exists only if CI passed and the image build ran for that tag or commit. Look it up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
-On 2026-12-28 there were images for `v0.5.0` and none for `v0.6.0`.
+On 2026-12-29 there were images for `v0.5.0` and `v0.7.0`, and none for `v0.6.0`.
 
 ### Publishing Runbooks (Operator Guide)
 
@@ -1792,11 +1791,16 @@ freecad_tools/
 
 ## Installation
 
-### Option 1: Install from PyPI (Recommended for CLI users)
+### Option 1: Install a release with pip
+
+The package is not on PyPI yet. Install the release from GitHub:
 
 ```bash
-pip install freecad-tools
+pip install git+https://github.com/ebirn/freecad_tools@v0.7.0
 ```
+
+Or download the wheel from the [v0.7.0 release](https://github.com/ebirn/freecad_tools/releases/tag/v0.7.0)
+and install it with `pip install <wheel file>`.
 
 This installs the `freecad-export` command:
 

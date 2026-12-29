@@ -45,7 +45,7 @@ adds pytest flags. The `Justfile` has the same targets (`just test`, `just test-
 CI unit test run with coverage (`.github/workflows/ci.yml`):
 
 ```bash
-python -m pytest tests/ --ignore=tests/test_fc_export_integration.py --ignore=tests/test_export.py --cov=tools -q
+python -m pytest tests/ --ignore=tests/test_fc_export_integration.py --cov=tools -q
 ```
 
 Macro check with FreeCAD's bundled Python (must pass for every new macro import):
@@ -416,8 +416,8 @@ https://github.com/ebirn/freecad_tools/blob/main/AGENTS.md#agents-in-consumer-re
 
 ### Command and project root
 
-The CLI is `freecad-export` (`pip install freecad-tools`). `python3 <freecad_tools>/tools/export.py` is the same
-command. Run it from the repository root. The project root is the current directory, or
+The CLI is `freecad-export` (`pip install git+https://github.com/ebirn/freecad_tools@v0.7.0`).
+`python3 <freecad_tools>/tools/export.py` is the same command. Run it from the repository root. The project root is the current directory, or
 `FREECAD_TOOLS_PROJECT_ROOT`. Relative paths in the config (`source`, `output`, `template`) resolve against the
 project root, not against the config file. Log lines go to stderr and to `fc_export.log` in the current
 directory.
