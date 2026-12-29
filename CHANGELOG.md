@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.8.2] - 2026-12-29
+
 ### Changed
 
 - A `template` that does not exist fails the item in the export and in `--dry-run`, with
