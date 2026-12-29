@@ -530,6 +530,7 @@ Messages are quoted from real runs; `<file>` stands for the absolute path.
 | `bom.spreadsheet_name 'Nope' not found (no Spreadsheet::Sheet with that Name or Label) in '<file>'` (also `bom.assembly`, `techdraw.pages`, `screenshots.bodies`) | Use the Name or Label of an object of that type. The export writes the other outputs and exits 1. |
 | `source file does not exist: <file>` | Correct `source`. It is relative to the project root. |
 | `template file does not exist: <file> (also not in .freecad_tools/)` | Correct `template`. It is relative to the project root. Without `template`, the 3MF has no slicer settings. |
+| `cannot read template file: <file> (not a complete zip archive)` | Restore the template from git, or ask the operator for a good copy. |
 | `cannot open '<file>': the file is corrupt or not a readable FCStd file (not a complete zip archive)` | Restore the file from git, or ask the operator for a good copy. Do not repair it. |
 | `part 'Cube001' is 67.50 mm over the bed edge at X max (bed 5 x 5 mm)` | Change `position` or `rotation`, or correct `plate.size`. |
 | `parts 'Cube001' and 'Cube001 #2' overlap: shared volume 125000.00 mm³` | Move one part with `position`. `#2` is the second copy of the same body. |
@@ -620,7 +621,7 @@ The export outputs come from the export job (artifact `freecad-tools-artifacts`,
 | `FREECAD_GUI_BINARY` | Path to the FreeCAD GUI executable (TechDraw, screenshots). Used only if it names an executable file. |
 | `FREECAD_TOOLS_OUTPUT_ROOT` | Output root, below `--output-root` and above `output_root` in the config. |
 | `FREECAD_TOOLS_PROJECT_ROOT` | Project root. Default: the current directory. |
-| `FREECAD_TOOLS_LOG_LEVEL` | Log level, for example `DEBUG` or `WARNING`. Default `INFO`. `-v` overrides it. |
+| `FREECAD_TOOLS_LOG_LEVEL` | Log level, for example `DEBUG` or `WARNING`. Default `INFO`. Messages of a failed run always show. `-v` overrides it. |
 | `FREECAD_TOOLS_TECHDRAW_TIMEOUT` | Timeout of the TechDraw GUI step in seconds. Default 300, minimum 60. |
 | `FREECAD_TOOLS_SCREENSHOT_WATCHDOG_SECONDS` | Timeout of the screenshot GUI step in seconds. Default 180. |
 | `FREECAD_TOOLS_SCREENSHOT_RECOMPUTE` | `true` recomputes the document before screenshots. Default `false`, because a recompute can hang in the GUI. |

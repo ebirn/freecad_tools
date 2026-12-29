@@ -24,6 +24,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   pinned `v0.8.2`.
 - The pre-commit hooks check the config against the schema, like `freecad-export`. An unknown key fails the hook.
   Before, the hooks ignored it (#112). The check needs `jsonschema` in the `python3` on your `PATH`.
+- A `screenshots` section without `enabled` renders screenshots in every mode. Before, the default mode
+  `--gui-session item` skipped it without a message if the item had no `techdraw`. To turn it off, set
+  `enabled: false`.
+- A `template` that is not a complete 3MF file fails the item in the export and in `--dry-run`. Before, the output
+  3MF had no slicer settings and the run exited 0.
 
 ### Removed
 
@@ -46,6 +51,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   exits 1. An example is a whole assembly as body. Before, the run wrote an empty image and exited 0 (#114).
 - A screenshot of a PartDesign body shows only its final shape. Before, an item without `techdraw` in
   `--gui-session item` also showed the sketches of the body.
+- A failed run shows its messages also with `FREECAD_TOOLS_LOG_LEVEL=WARNING` or `ERROR`. Before, it exited 1 and
+  the messages from FreeCAD were missing.
 
 ## [v0.9.0] - 2026-12-29
 

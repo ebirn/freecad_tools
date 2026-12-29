@@ -3,6 +3,8 @@
 
 import json
 import logging
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -289,3 +291,20 @@ class TestInspect:
             with patch("sys.exit", side_effect=SystemExit), pytest.raises(SystemExit):
                 export_cli.parse_args()
         assert "--json requires --doctor or --inspect" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake freecadcmd is a shell script")
+@pytest.mark.parametrize(("exit_code", "shown"), [(1, True), (0, False)])
+def test_errors_of_freecadcmd_are_shown_at_log_level_error(tmp_path, exit_code, shown):
+    """fc_export.py logged the output of freecadcmd at INFO, so a failed run printed nothing."""
+    freecadcmd = tmp_path / "freecadcmd"
+    freecadcmd.write_text(f"#!/bin/sh\necho 'ERROR - body not found' >&2\nexit {exit_code}\n")
+    freecadcmd.chmod(0o755)
+    script = Path(__file__).parent.parent / "tools" / "fc_export.py"
+    env = {**os.environ, "FREECAD_CMD": str(freecadcmd), "FREECAD_TOOLS_LOG_LEVEL": "ERROR"}
+    env.pop("FREECAD_TOOLS_TEST_MODE", None)  # conftest.py sets it, and it skips freecadcmd
+
+    result = subprocess.run([sys.executable, str(script)], cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert result.returncode == exit_code
+    assert ("body not found" in result.stderr) is shown
