@@ -26,7 +26,7 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 AGENTS = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 CALLERS_DIR = ROOT / "examples" / "workflows"
-REUSABLE = ["reusable-build-3mf-artifacts.yml", "reusable-publish-release.yml"]
+REUSABLE = ["reusable-build-3mf-artifacts.yml", "reusable-publish-release.yml", "reusable-diff-freecad.yml"]
 LEVELS = {"none": 0, "read": 1, "write": 2}
 
 
@@ -319,6 +319,7 @@ CALLER_SPEC = {
     "nightly.yml": {"with": {"is_rolling_release": True}},
     "tag.yml": {"with": {"is_rolling_release": False}},
     "ci.yml": {"with": {"dry_run": True}},
+    "diff.yml": {"with": {}},
 }
 
 
@@ -335,7 +336,7 @@ def test_caller_triggers():
 
 
 def test_caller_examples_exist():
-    assert {p.name for p in _caller_files()} == {"nightly.yml", "tag.yml", "ci.yml"}
+    assert {p.name for p in _caller_files()} == {"nightly.yml", "tag.yml", "ci.yml", "diff.yml"}
 
 
 @pytest.mark.parametrize("path", _caller_files(), ids=lambda p: p.name)

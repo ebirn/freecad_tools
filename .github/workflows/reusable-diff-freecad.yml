@@ -1,0 +1,136 @@
+# Diff FreeCAD Files — reusable workflow that shows the changes of .FCStd files in a pull request.
+#
+# Audience: consumer repos (FreeCAD projects using freecad_tools).
+# Trigger: workflow_call from a workflow with the pull_request event.
+# Runs freecad-diff in the slim container image (no FreeCAD). Writes a job summary and one pull request comment.
+
+name: Diff FreeCAD Files
+
+on:
+  workflow_call:
+    inputs:
+      comment:
+        description: Also write the changes as a pull request comment (needs pull-requests write)
+        required: false
+        default: true
+        type: boolean
+      container_image:
+        description: Container image that runs the comparison. If empty, the ref of this workflow selects it.
+        required: false
+        default: ""
+        type: string
+      runner:
+        description: GitHub runner label
+        required: false
+        default: "ubuntu-latest"
+        type: string
+
+jobs:
+  diff-freecad:
+    runs-on: ${{ inputs.runner }}
+    concurrency:
+      group: freecad-diff-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Check the event
+        if: github.event.pull_request.number == ''
+        shell: bash
+        run: |
+          echo "This workflow compares the two sides of a pull request. Call it from the event pull_request." >&2
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pull container image
+        shell: bash
+        env:
+          CONTAINER_IMAGE: ${{ inputs.container_image }}
+          # The ref of this file, as in "uses: <file>@<ref>". github.workflow_ref names the caller.
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+        run: |
+          set -euo pipefail
+          image="$CONTAINER_IMAGE"
+          origin="input container_image"
+          if [[ -z "$image" ]]; then
+            ref="${WORKFLOW_REF#*@}"
+            origin="workflow reference '$ref'"
+            if [[ "$ref" == refs/tags/* ]]; then
+              tag="${ref#refs/tags/}"
+              tag="tools-${tag//\//-}"
+            elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              tag="tools-${ref:0:7}"
+            elif [[ "$ref" == refs/heads/* ]]; then
+              tag="latest"
+            else
+              echo "Cannot select a container image for the $origin. Set the input container_image." >&2
+              exit 1
+            fi
+            image="ghcr.io/ebirn/freecad_tools:$tag"
+          fi
+          echo "Container image: $image (from the $origin)"
+          if ! docker pull "$image"; then
+            echo "Cannot pull the container image $image (from the $origin)." >&2
+            echo "If the image does not exist, use another reference or set the input container_image." >&2
+            exit 1
+          fi
+          echo "DIFF_IMAGE=$image" >> "$GITHUB_ENV"
+
+      # The files come from the pull request, so the container has no network, no token and a read-only checkout.
+      - name: Compare FreeCAD files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          docker_args=(
+            --rm
+            --network none
+            -v "$GITHUB_WORKSPACE:/project:ro"
+            --workdir /project
+            -e GIT_CONFIG_COUNT=1
+            -e GIT_CONFIG_KEY_0=safe.directory
+            -e GIT_CONFIG_VALUE_0=/project
+            --entrypoint /freecad_tools/.venv/bin/python
+          )
+          docker run "${docker_args[@]}" "$DIFF_IMAGE" /freecad_tools/tools/freecad_diff.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --markdown > "$RUNNER_TEMP/freecad-diff.md"
+          cat "$RUNNER_TEMP/freecad-diff.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write pull request comment
+        if: inputs.comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          marker="<!-- freecad-diff -->"
+          body="$RUNNER_TEMP/freecad-diff-comment.md"
+          { echo "$marker"; cat "$RUNNER_TEMP/freecad-diff.md"; } > "$body"
+          comments="repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments"
+          filter=".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id"
+          hint="The job summary has the changes. For a comment, the caller needs 'pull-requests: write'."
+          hint="$hint A pull request from a fork gets no comment."
+          if ! ids="$(gh api --paginate "$comments" --jq "$filter")"; then
+            echo "::warning::Cannot read the pull request comments. $hint"
+            exit 0
+          fi
+          id="$(head -n 1 <<< "$ids")"
+          if [[ -n "$id" ]]; then
+            request=(--method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id")
+          elif grep -q '^### ' "$body"; then
+            request=(--method POST "$comments")
+          else
+            echo "No .FCStd file changed: no comment."
+            exit 0
+          fi
+          if ! gh api "${request[@]}" -F "body=@$body" --silent; then
+            echo "::warning::Cannot write the pull request comment. $hint"
+          fi
