@@ -16,6 +16,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The image cleanup stops if a request to GitHub or to the registry fails. Before, it could delete images that are in
   use. It also keeps the images of a branch with `/` in its name.
+- Screenshots of items without `techdraw` do not use a FreeCAD function that FreeCAD 27.2 removes. The images do not
+  change (#130).
 
 ## [v0.10.0] - 2026-12-30
 

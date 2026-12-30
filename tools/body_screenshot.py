@@ -615,7 +615,6 @@ def main():
                 view_method = getattr(view, VIEW_ORIENTATIONS[view_name], None)
                 if view_method:
                     view_method()
-                FreeCADGui.SendMsgToActiveView("ViewFit")
                 _refresh_view()
 
                 filename = f"{name_part}_{view_name}.{fmt}"
