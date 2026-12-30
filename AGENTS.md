@@ -109,6 +109,10 @@ CLI: `python3 tools/export.py [config_file] [options]`, installed as `freecad-ex
 - `--batch FILE [--jobs N] [--continue-on-error]`: run several configs as one queue.
 - `--printables`: build the Printables upload package from existing outputs.
 
+`tools/freecad_diff.py`, installed as `freecad-diff`, is a separate CLI. It reads `Document.xml` from the `.FCStd` file.
+Git runs it as a diff driver with any Python, so it imports only the standard library. When you change its output, check
+that two saves of the same document give no difference.
+
 User documentation of each mode: README.md "Command-Line Interface", "Inspect a Document", "Batch Runs",
 "Printables Upload Package", "Output Root Override", "Diagnosing setup issues".
 
@@ -383,9 +387,10 @@ New tasks use the "Development Task" issue template (`.github/ISSUE_TEMPLATE/tas
 | `.github/workflows/build-container-image.yml` | container images to GHCR after CI passes |
 | `.github/workflows/cleanup-container-images.yml` | after each image build and daily: deletes GHCR image versions older than one day, except the images of branches, open pull requests, Git tags and releases |
 | `.github/workflows/reusable-build-3mf-artifacts.yml` | reusable: build outputs in a consumer repository |
+| `.github/workflows/reusable-diff-freecad.yml` | reusable: show the changes of the `.FCStd` files of a pull request, in the `tools` image |
 | `.github/workflows/reusable-publish-release.yml` | reusable: publish a rolling `nightly` prerelease (`is_rolling_release: true`) or a versioned release (`false`) |
 
-The two reusable workflows are a consumer API:
+The three reusable workflows are a consumer API:
 
 - Keep existing caller inputs backward compatible unless a breaking change is requested.
 - Do not use `tools/` scripts of this repository in `workflow_call` runs.

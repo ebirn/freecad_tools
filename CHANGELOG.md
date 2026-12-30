@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `freecad-diff` shows the changes between two versions of a FreeCAD file as text: properties, expressions, spreadsheet
+  cells, sketch constraints and geometry. It needs no FreeCAD. `freecad-diff --setup-git` makes `git diff` use it.
+- The reusable workflow `reusable-diff-freecad.yml` shows these changes in each pull request, as a job summary and as a
+  comment. The caller workflow is `examples/workflows/diff.yml`.
+- The `tools` container image contains git.
+
 ### Changed
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.10.0`. The caller
