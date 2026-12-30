@@ -48,6 +48,15 @@ CI unit test run with coverage (`.github/workflows/ci.yml`):
 python -m pytest tests/ --ignore=tests/test_fc_export_integration.py --cov=tools -q
 ```
 
+For an HTML report in `htmlcov/` (git-ignored), add `--cov-report=html`.
+
+New tests:
+
+- Pure Python logic: a unit test in `tests/`. `tests/conftest.py` replaces the FreeCAD modules with mocks outside
+  FreeCAD's Python and has the shared fixtures.
+- Code that needs FreeCAD: a test in `tests/test_fc_export_integration.py`, marked with `@skip_if_no_freecad` (defined
+  in that file). These tests mock the lib3mf subprocess, so FreeCAD's Python needs no lib3mf.
+
 Tests that need FreeCAD, and where they run:
 
 | Tests | CI (`.github/workflows/integration.yml`) | Local |
@@ -117,8 +126,11 @@ User documentation of each mode: README.md "Command-Line Interface", "Inspect a 
 ```bash
 python3 tools/release_validator.py --summary
 python3 tools/release_validator.py --check version|changelog|unreleased|tests|all
+python3 tools/release_validator.py --checksums FILE...   # SHA256 checksums
 just release-check             # scripts/release_validator.sh: version and license sync
 ```
+
+No workflow runs these checks, and a failed check does not stop a tagged release. Run them before you tag.
 
 ## Architecture
 
@@ -298,7 +310,7 @@ Files:
   create other documentation `.md` files and no `CLAUDE.md`. Two tracked `.md` files are not documentation:
   `examples/INSTRUCTIONS.md` (example input for TechDraw PDF and Printables) and
   `.claude/skills/setup-mcp-servers/SKILL.md` (an agent skill). `tests/test_docs_examples.py` pins this list.
-- `tests/test_docs_examples.py` checks README.md and AGENTS.md: README config examples must validate,
+- `tests/test_docs_examples.py` checks README.md and AGENTS.md: README config examples must validate and set `body_source`,
   workflow files and `examples/` or `templates/` paths named in the docs must exist, caller workflows must
   match the reusable workflow inputs, and the README input tables must list every `workflow_call` input with
   its default. When you change a reusable workflow input, update the README table in the same change.
