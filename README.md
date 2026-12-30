@@ -501,10 +501,10 @@ Select the reference by how you want to get new versions:
 - `@main`: the workflow and the image change with every push to `main`, also with unreleased changes.
 
 An image exists only if CI passed and the image build ran for that tag or commit. The registry
-keeps the image of a commit only if the commit has a Git tag or is recent. Look the image up in the
+keeps the image of a commit without a Git tag for about one day. Look the image up in the
 [package list](https://github.com/ebirn/freecad_tools/pkgs/container/freecad_tools) before you pin.
-On 2026-12-30 there were images for `v0.5.0`, `v0.7.0`, `v0.8.0` to `v0.8.2`, `v0.9.0` and `v0.10.0`, and none for
-`v0.6.0`.
+On 2026-12-30 there were images for `v0.7.0`, `v0.8.0` to `v0.8.2`, `v0.9.0` and `v0.10.0`. There is none for
+`v0.6.0`, and the images of `v0.5.0` cannot be pulled: parts of them are deleted.
 
 ### Publishing Runbooks (Operator Guide)
 

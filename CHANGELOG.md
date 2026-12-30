@@ -9,6 +9,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.10.0`. The caller
   workflows do not set `container_image`, because the version selects the image.
+- The registry keeps the image of a commit without a Git tag for one day. Before, it was seven days. The cleanup runs
+  after each image build. Before, it had only a schedule, which GitHub stopped in September 2026.
+
+### Fixed
+
+- The image cleanup stops if a request to GitHub or to the registry fails. Before, it could delete images that are in
+  use. It also keeps the images of a branch with `/` in its name.
 
 ## [v0.10.0] - 2026-12-30
 

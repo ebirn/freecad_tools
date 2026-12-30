@@ -381,7 +381,7 @@ New tasks use the "Development Task" issue template (`.github/ISSUE_TEMPLATE/tas
 | `.github/workflows/codeql.yml` | CodeQL for Python and workflows; required by the ruleset |
 | `.github/workflows/release.yml` | on a `v*` tag: PyPI publish (`publish-pypi.yml`) and GitHub release with the distributions |
 | `.github/workflows/build-container-image.yml` | container images to GHCR after CI passes |
-| `.github/workflows/cleanup-container-images.yml` | deletes old GHCR image versions |
+| `.github/workflows/cleanup-container-images.yml` | after each image build and daily: deletes GHCR image versions older than one day, except the images of branches, open pull requests, Git tags and releases |
 | `.github/workflows/reusable-build-3mf-artifacts.yml` | reusable: build outputs in a consumer repository |
 | `.github/workflows/reusable-publish-release.yml` | reusable: publish a rolling `nightly` prerelease (`is_rolling_release: true`) or a versioned release (`false`) |
 
