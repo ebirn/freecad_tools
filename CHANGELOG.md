@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-30
+
 ### Added
 
 - `freecad-diff` shows the changes between two versions of a FreeCAD file as text: properties, expressions, spreadsheet
