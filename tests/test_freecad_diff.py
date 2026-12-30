@@ -490,6 +490,33 @@ def test_setup_makes_git_diff_readable(repo):
     assert "+(not a readable FreeCAD document" in git(repo, "diff", "--", "Quad.FCStd")
 
 
+@pytest.mark.parametrize("command", [["show"], ["log", "-p", "-1"], ["diff", "HEAD~1"]])
+@pytest.mark.parametrize("name", ["Quad.FCStd", "Quad.FCstd", "Quad.fcstd", "sub/My Quad.FCSTD"])
+def test_plain_git_commands_show_text(repo, name, command):
+    path = repo / name
+    path.parent.mkdir(exist_ok=True)
+    fd.setup_git()
+    for length in (4, 7):
+        path.write_bytes(fcstd({"Pad": ("P", [number("Length", length)])}))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", f"length {length}")
+    assert "-  Length = 4\n+  Length = 7" in git(repo, *command)
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_global_setup_works_without_a_change_in_the_repository(repo, tmp_path, monkeypatch, configured):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    attributes = tmp_path / "xdg" / "git" / "attributes"
+    if configured:
+        attributes = tmp_path / "my attributes"
+        git(repo, "config", "--global", "core.attributesFile", str(attributes))
+    assert fd.main(["--setup-git", "--global"]) == 0
+    fd.setup_git(all_repositories=True)
+    assert attributes.read_text() == "*.[Ff][Cc][Ss][Tt][Dd] diff=freecad\n"
+    assert not (repo / ".gitattributes").exists()
+    assert "+  Length = 6" in git(repo, "diff", "main...feature", "--", "Quad.FCStd")
+
+
 def test_setup_keeps_existing_attributes(repo):
     (repo / ".gitattributes").write_text("*.FCStd binary")
     fd.setup_git()
@@ -511,7 +538,7 @@ def test_errors(tmp_path, capfdbinary):
     assert fd.main([str(tmp_path / "missing.FCStd")]) == 1
     assert capfdbinary.readouterr().out == b""
     assert fd.main(["--textconv", str(bad)]) == 0
-    for arguments in ([], ["a", "b", "c"], ["a", "--base", "main"]):
+    for arguments in ([], ["a", "b", "c"], ["a", "--base", "main"], ["a", "--global"]):
         assert fd.main(arguments) == 2
 
 

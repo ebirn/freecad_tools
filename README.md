@@ -342,7 +342,7 @@ If the file is missing or corrupt, the command logs the error, prints nothing on
 freecad-diff Old.FCStd New.FCStd   # compare two files
 freecad-diff --base main           # compare the .FCStd files of HEAD with the point where it left main
 freecad-diff Quad.FCStd            # print one file as text
-freecad-diff --setup-git           # make "git diff" readable in this repository
+freecad-diff --setup-git --global  # make "git diff" readable in all repositories
 ```
 
 The comparison has one block per changed object, with its name, type and label:
@@ -371,13 +371,18 @@ the directories of files. A drawing symbol (SVG) and an imported shape are shown
 they changed, but not how. The output does not contain colours and other view settings. In a repository with Git LFS,
 `--base` cannot read the files.
 
-`--setup-git` does two things:
+To use the tool from git, select one of these setups:
 
-- It adds a line to `.gitattributes`. Commit this file.
-- It sets the diff driver `freecad` in the git config of the clone. Git does not share this setting, so run the command
-  once in each clone. Run it again if you move `freecad_tools`.
+- `freecad-diff --setup-git --global`: for all repositories on your computer. Run it once. It changes your git config and
+  your git attributes file, and no repository.
+- `freecad-diff --setup-git`: for one repository. It adds a line to `.gitattributes`. Commit this file. It also sets the
+  diff driver `freecad` in the git config of the clone. Git does not share this setting, so run the command in each clone.
 
-After that, `git diff`, `git show` and `git log -p` show the text. GitHub does not use diff drivers. For pull requests,
+Run the command again if you move `freecad_tools`. If the `.gitattributes` of a repository marks `.FCStd` files as
+`binary`, use the setup for one repository, because that file has priority.
+
+After that, `git diff`, `git show` and `git log -p` show the text for `.FCStd` files. Capital and small letters in the
+extension make no difference. GitHub does not use diff drivers. For pull requests,
 use [`reusable-diff-freecad.yml`](#reusable-github-workflows-for-consumer-repos).
 
 ### Container Image Workflow

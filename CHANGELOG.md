@@ -8,7 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - `freecad-diff` shows the changes between two versions of a FreeCAD file as text: properties, expressions, spreadsheet
-  cells, sketch constraints and geometry. It needs no FreeCAD. `freecad-diff --setup-git` makes `git diff` use it.
+  cells, sketch constraints and geometry. It needs no FreeCAD. `freecad-diff --setup-git` makes `git diff`,
+  `git show` and `git log -p` use it, for one repository or with `--global` for all.
 - The reusable workflow `reusable-diff-freecad.yml` shows these changes in each pull request, as a job summary and as a
   comment. The caller workflow is `examples/workflows/diff.yml`.
 - The `tools` container image contains git.

@@ -17,6 +17,7 @@ import io
 import logging
 import math
 import ntpath
+import os
 import re
 import shlex
 import subprocess
@@ -591,22 +592,39 @@ def format_markdown(results, limit=MAX_MARKDOWN):
     return "\n".join(parts)
 
 
-def setup_git():
-    """Register this command as the diff driver of the current repository. Return the messages for the user."""
-    root = Path(_git("rev-parse", "--show-toplevel").decode().strip())
+def _global_attributes_file():
+    """The attributes file that git reads for all repositories of the user."""
+    configured = subprocess.run(
+        ["git", "config", "--global", "--type=path", "core.attributesFile"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if configured:
+        return Path(configured)
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "git" / "attributes"
+
+
+def setup_git(all_repositories=False):
+    """Register this command as a git diff driver, for one clone or for the user. Return the messages for the user."""
+    if all_repositories:
+        scope, attributes = "--global", _global_attributes_file()
+    else:
+        scope = "--local"
+        attributes = Path(_git("rev-parse", "--show-toplevel").decode().strip()) / ".gitattributes"
     command = [Path(sys.executable).as_posix(), Path(__file__).resolve().as_posix(), "--textconv"]
-    _git("config", "--local", "diff.freecad.textconv", " ".join(shlex.quote(c) for c in command))
-    _git("config", "--local", "diff.freecad.xfuncname", r"^(\[.*)$")
-    messages = ["Set the git diff driver 'freecad' for this clone."]
-    attributes = root / ".gitattributes"
+    _git("config", scope, "diff.freecad.textconv", " ".join(shlex.quote(c) for c in command))
+    _git("config", scope, "diff.freecad.xfuncname", r"^(\[.*)$")
+    messages = [
+        f"Set the git diff driver 'freecad' for {'all your repositories' if all_repositories else 'this clone'}."
+    ]
     text = attributes.read_text(encoding="utf-8") if attributes.exists() else ""
     if "diff=freecad" in text:
-        messages.append(".gitattributes already uses the driver.")
+        messages.append(f"{attributes} already uses the driver.")
     else:
         separator = "" if not text or text.endswith("\n") else "\n"
+        attributes.parent.mkdir(parents=True, exist_ok=True)
         with attributes.open("a", encoding="utf-8", newline="") as file:
             file.write(f"{separator}*.[Ff][Cc][Ss][Tt][Dd] diff=freecad\n")
-        messages.append("Added a line to .gitattributes. Commit this file.")
+        messages.append(f"Added a line to {attributes}." + ("" if all_repositories else " Commit this file."))
     return messages
 
 
@@ -621,14 +639,17 @@ def _parser():
     parser.add_argument("--base", metavar="REV", help="compare the .FCStd files of --head with this git revision")
     parser.add_argument("--head", metavar="REV", default="HEAD", help="git revision for --base (default: HEAD)")
     parser.add_argument("--markdown", action="store_true", help="write the comparison as Markdown")
-    parser.add_argument("--setup-git", action="store_true", help="make 'git diff' use this tool in this repository")
+    parser.add_argument("--setup-git", action="store_true", help="make git use this tool in this repository")
+    parser.add_argument(
+        "--global", dest="all_repositories", action="store_true", help="--setup-git for all repositories"
+    )
     parser.add_argument("--textconv", action="store_true", help="for git: as with one file, but never fail")
     return parser
 
 
 def _run(args, write):
     if args.setup_git:
-        write("\n".join(setup_git()) + "\n")
+        write("\n".join(setup_git(args.all_repositories)) + "\n")
         return 0
     if args.base:
         results = git_diffs(args.base, args.head)
@@ -652,7 +673,7 @@ def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
     modes = [bool(args.files), bool(args.base), args.setup_git]
-    if sum(modes) != 1 or len(args.files) > 2:
+    if sum(modes) != 1 or len(args.files) > 2 or (args.all_repositories and not args.setup_git):
         parser.print_usage(sys.stderr)
         logger.error("Give one file, two files, --base REV or --setup-git.")
         return 2
