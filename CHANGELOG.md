@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The README contains only user documentation. The sections on tests, release checks and the project structure are
+  removed: developers find this in `AGENTS.md`. Every export example sets `body_source`, so it logs no deprecation
+  warning. The README now says not to commit the exports. Before, it gave both instructions (#132).
+
 ## [v0.11.0] - 2026-12-30
 
 ### Added
@@ -22,9 +28,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   workflows do not set `container_image`, because the version selects the image.
 - The registry keeps the image of a commit without a Git tag for one day. Before, it was seven days. The cleanup runs
   after each image build. Before, it had only a schedule, which GitHub stopped in September 2026.
-- The README contains only user documentation. The sections on tests, release checks and the project structure are
-  removed: developers find this in `AGENTS.md`. Every export example sets `body_source`, so it logs no deprecation
-  warning. The README now says not to commit the exports. Before, it gave both instructions (#132).
 
 ### Fixed
 
