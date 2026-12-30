@@ -119,6 +119,13 @@ def test_readme_export_example_validates(index):
         _validate_item(item)
 
 
+@pytest.mark.parametrize("index", range(len(_readme_export_configs())))
+def test_readme_export_example_sets_body_source(index):
+    # Without body_source an item logs a deprecation warning (#132)
+    missing = [item["name"] for item in _readme_export_configs()[index]["export"] if "body_source" not in item]
+    assert not missing, f"README examples without body_source: {missing}"
+
+
 def test_examples_config_validates():
     config = yaml.safe_load((ROOT / "examples" / "config.yml").read_text(encoding="utf-8"))
     for item in config["export"]:

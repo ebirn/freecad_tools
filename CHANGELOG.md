@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The README contains only user documentation. The sections on tests, release checks and the project structure are
+  removed: developers find this in `AGENTS.md`. Every export example sets `body_source`, so it logs no deprecation
+  warning. The README now says not to commit the exports. Before, it gave both instructions (#132).
+
 ## [v0.11.0] - 2026-12-30
 
 ### Added
