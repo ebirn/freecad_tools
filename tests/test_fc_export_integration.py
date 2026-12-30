@@ -871,7 +871,9 @@ class TestOutputRootEndToEnd:
             f"     screenshots: {{enabled: true, output_dir: {name}, resolution: [400, 300], composite: false}}{extra}}}\n"
             for name, extra in (("Shots", ""), ("Both", ", techdraw_source: all, techdraw: {output_dir: docs}"))
         )
-        files = self._run_export(tmp_path, config, "--gui-session", mode, "--gui-only")
+        files = self._run_export(tmp_path, config, "--gui-session", mode, "--gui-only", "-v")
+        # FreeCAD warns about each call that a later version removes (#130)
+        assert "DeprecationWarning" not in (tmp_path / "fc_export.log").read_text(encoding="utf-8")
         images = [f for f in files if f.endswith(".png")]
         assert images == [f"{d}/{b}_isometric.png" for d in ("Both", "Shots") for b in ("Cube001", "Sphere")]
         for name in images:
