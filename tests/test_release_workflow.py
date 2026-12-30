@@ -856,11 +856,18 @@ TOOLS_IMAGE = "ghcr.io/ebirn/freecad_tools"
 SHA = "f7614ed64822f7366839721d3c6e2e133fcfb85d"
 
 
-def _pull_image(tmp_path, ref, container_image="", images=()):
+DIFF_WORKFLOW = WORKFLOW.parent / "reusable-diff-freecad.yml"
+
+
+def _pull_image(tmp_path, ref, container_image="", images=(), workflow=BUILD_WORKFLOW):
     """Run the pull step; returns the result and the image that the next steps use."""
-    steps = yaml.safe_load(BUILD_WORKFLOW.read_text())["jobs"]["build-3mf-artifacts"]["steps"]
+    (job,) = yaml.safe_load(workflow.read_text())["jobs"].values()
+    steps = job["steps"]
     step = next(s for s in steps if s.get("name") == "Pull container image")
-    assert step["env"].pop("WORKFLOW_REF") == "${{ inputs.workflow_ref || job.workflow_ref }}"
+    assert step["env"].pop("WORKFLOW_REF") in (
+        "${{ inputs.workflow_ref || job.workflow_ref }}",
+        "${{ job.workflow_ref }}",
+    )
     (tmp_path / "gh-state.json").write_text(json.dumps({"images": dict.fromkeys(images, "sha256:x")}))
     github_env = tmp_path / "github-env"
     github_env.write_text("")
@@ -868,7 +875,7 @@ def _pull_image(tmp_path, ref, container_image="", images=()):
     env.update({k: _expand(v, {"container_image": container_image}) for k, v in step["env"].items()})
     env["WORKFLOW_REF"] = f"ebirn/freecad_tools/.github/workflows/reusable-build-3mf-artifacts.yml@{ref}" if ref else ""
     result = _run_script(step["run"], tmp_path, env)
-    return result, github_env.read_text().strip().removeprefix("EXPORT_IMAGE=")
+    return result, github_env.read_text().strip().partition("=")[2]
 
 
 class TestImageSelection:
@@ -883,6 +890,16 @@ class TestImageSelection:
     )
     def test_image_follows_the_workflow_ref(self, tmp_path, ref, tag):
         result, image = _pull_image(tmp_path, ref, images=[f"{TOOLS_IMAGE}:{tag}"])
+
+        assert result.returncode == 0, result.stderr
+        assert image == f"{TOOLS_IMAGE}:{tag}"
+
+    @pytest.mark.parametrize(
+        ("ref", "tag"),
+        [("refs/tags/v0.11.0", "tools-v0.11.0"), (SHA, "tools-f7614ed"), ("refs/heads/main", "latest")],
+    )
+    def test_diff_uses_the_slim_image(self, tmp_path, ref, tag):
+        result, image = _pull_image(tmp_path, ref, images=[f"{TOOLS_IMAGE}:{tag}"], workflow=DIFF_WORKFLOW)
 
         assert result.returncode == 0, result.stderr
         assert image == f"{TOOLS_IMAGE}:{tag}"
@@ -928,3 +945,51 @@ class TestImageSelection:
         assert first["outputs"]["workflow_ref"] == "${{ job.workflow_ref }}"
         assert call["needs"] == "validate-release-readiness"
         assert call["with"]["workflow_ref"] == "${{ needs.validate-release-readiness.outputs.workflow_ref }}"
+
+
+# --- reusable-diff-freecad.yml: pull request comment ------------------------
+
+COMMENTS = "repos/owner/repo/issues/7/comments"
+CHANGES = "## FreeCAD changes\n\n### `Quad.FCStd`\n"
+
+
+def _write_comment(tmp_path, markdown, existing="", fail=""):
+    """Run the comment step with a gh that logs its calls; `fail` names the method that is refused."""
+    (job,) = yaml.safe_load(DIFF_WORKFLOW.read_text())["jobs"].values()
+    step = next(s for s in job["steps"] if s.get("name") == "Write pull request comment")
+    env = _base_env(tmp_path, {"RUNNER_TEMP": str(tmp_path), "NUMBER": "7"})
+    log = tmp_path / "calls"
+    (tmp_path / "fake-bin" / "gh").write_text(
+        f'#!/bin/bash\necho "$*" >> "{log}"\nmethod=GET\n[[ "$*" =~ --method\\ ([A-Z]+) ]] && method="${{BASH_REMATCH[1]}}"\n'
+        f'[[ "$method" == "{fail}" ]] && exit 1\n[[ "$method" == GET ]] && printf "%s" "{existing}"\nexit 0\n'
+    )
+    (tmp_path / "freecad-diff.md").write_text(markdown)
+    result = _run_script(step["run"], tmp_path, env)
+    assert result.returncode == 0, result.stderr
+    return result.stdout, log.read_text()
+
+
+class TestDiffComment:
+    def test_first_comment_is_created(self, tmp_path):
+        _, calls = _write_comment(tmp_path, CHANGES)
+
+        assert f"--method POST {COMMENTS} -F body=@" in calls
+        assert (tmp_path / "freecad-diff-comment.md").read_text() == "<!-- freecad-diff -->\n" + CHANGES
+
+    @pytest.mark.parametrize("markdown", [CHANGES, "No `.FCStd` file changed.\n"])
+    def test_existing_comment_is_updated(self, tmp_path, markdown):
+        _, calls = _write_comment(tmp_path, markdown, existing="11\n12\n")
+
+        assert "--method PATCH repos/owner/repo/issues/comments/11 -F body=@" in calls
+        assert "POST" not in calls
+
+    def test_no_comment_without_a_changed_file(self, tmp_path):
+        _, calls = _write_comment(tmp_path, "No `.FCStd` file changed.\n")
+
+        assert "--method" not in calls
+
+    @pytest.mark.parametrize("fail", ["GET", "POST"])
+    def test_read_only_token_gives_a_warning(self, tmp_path, fail):
+        output, _ = _write_comment(tmp_path, CHANGES, fail=fail)
+
+        assert "::warning::" in output and "pull-requests: write" in output

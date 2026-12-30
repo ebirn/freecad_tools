@@ -15,6 +15,7 @@ Python tools that export FreeCAD designs to 3MF files for 3D printing with Prusa
 - **Parametric variants**: generates design variants with FreeCAD macros
 - **Text engraving**: engraves text on parts with a font file of your choice
 - **Templates**: keeps the PrusaSlicer printer settings of a template 3MF file
+- **Readable diffs**: shows what changed in a FreeCAD file, in `git diff` and in pull requests
 - **Git data**: writes the commit hash, branch and tags into each export
 - **Automation**: runs the export from a pre-commit hook on `git push`
 
@@ -332,6 +333,58 @@ With `--json`, stdout is one JSON object. Log lines go to stderr.
 
 If the file is missing or corrupt, the command logs the error, prints nothing on stdout and exits 1.
 
+### Compare FreeCAD Files
+
+`freecad-diff` shows FreeCAD files and their changes as text. It needs no FreeCAD and no config, and it changes no
+`.FCStd` file.
+
+```bash
+freecad-diff Old.FCStd New.FCStd   # compare two files
+freecad-diff --base main           # compare the .FCStd files of HEAD with the point where it left main
+freecad-diff Quad.FCStd            # print one file as text
+freecad-diff --setup-git --global  # make "git diff" readable in all repositories
+```
+
+The comparison has one block per changed object, with its name, type and label:
+
+```text
+=== Moxon.FCStd
+Objects: 2 changed, 0 added, 0 removed.
+
+  [Pocket014] PartDesign::Pocket "FrontPipeHole"
+- Length := <<Parameters>>.PipeHoleDepth - <<Parameters>>.PipeHexDepth
++ Length := <<Parameters>>.PipeHoleDepth
+
+  [Sketch004] Sketcher::SketchObject "BodyCompartmentSketch"
+- constraint Diameter = 15.7 on 2 := <<Connector>>.diameter
++ constraint Diameter = 9.2 on 2 := <<Connector>>.diameter
+  moved geometry: 2, 4
+```
+
+- `=` shows a value and `:=` an expression. If a property has an expression, only the expression is shown.
+- `on 2` names the geometry of the sketch, counted from 0. `moved geometry` lists the geometry that followed a changed
+  constraint.
+- `--markdown` writes the comparison as Markdown.
+
+The output leaves out data that changes without an edit: computed shapes, internal ids, differences below 0.000001 and
+the directories of files. A drawing symbol (SVG) and an imported shape are shown as `#` and a short hash, so you see that
+they changed, but not how. The output does not contain colours and other view settings. In a repository with Git LFS,
+`--base` cannot read the files.
+
+To use the tool from git, select one of these setups:
+
+- `freecad-diff --setup-git --global`: for all repositories on your computer. Run it once. It changes your git config and
+  your git attributes file, and no repository.
+- `freecad-diff --setup-git`: for one repository. It adds a line to `.gitattributes`. Commit this file. It also sets the
+  diff driver `freecad` in the git config of the clone. Git does not share this setting, so run the command in each clone.
+
+Run the command again if you move `freecad_tools`. If the `.gitattributes` of a repository marks `.FCStd` files as
+`binary`, use the setup for one repository, because that file has priority.
+
+After that, `git diff`, `git show` and `git log -p` show the text for `.FCStd` files. Capital and small letters in the
+extension make no difference. GitHub does not use diff drivers. For pull requests,
+use [`reusable-diff-freecad.yml`](#reusable-github-workflows-for-consumer-repos).
+
 ### Container Image Workflow
 
 `.github/workflows/build-container-image.yml` builds two container images and publishes them to GHCR.
@@ -361,13 +414,16 @@ The `tools` image has no FreeCAD: every export command, `--dry-run` included, ex
 
 ### Reusable GitHub Workflows (for Consumer Repos)
 
-`freecad_tools` publishes two reusable workflows that a FreeCAD project repository calls with `uses:`:
+`freecad_tools` publishes three reusable workflows that a FreeCAD project repository calls with `uses:`:
 
 - `.github/workflows/reusable-build-3mf-artifacts.yml`: runs the export in the `freecad` container
   image and uploads the generated files as the artifact `freecad-tools-artifacts`.
 - `.github/workflows/reusable-publish-release.yml`: checks `bundle_paths`, runs the export with the
   build workflow, and publishes a GitHub release. `is_rolling_release: true` gives the rolling
   release `nightly`. `false` gives a versioned release.
+- `.github/workflows/reusable-diff-freecad.yml`: shows the changes of the `.FCStd` files of a pull request (see
+  [Compare FreeCAD Files](#compare-freecad-files)) in the job summary and in one pull request comment. Each push
+  updates the comment.
 
 The workflows use only files of the calling repository. You need no other repository and no local copy of
 `freecad_tools`.
@@ -379,9 +435,12 @@ Copy these files to `.github/workflows/` in your repository. Change only the pro
 | File | Trigger | Calls | Permissions |
 | --- | --- | --- | --- |
 | [`examples/workflows/ci.yml`](examples/workflows/ci.yml) | push to `main`, pull request, by hand | `reusable-build-3mf-artifacts.yml` with `dry_run: true` | `contents: read` |
+| [`examples/workflows/diff.yml`](examples/workflows/diff.yml) | pull request | `reusable-diff-freecad.yml` | `contents: read`, `pull-requests: write` |
 | [`examples/workflows/nightly.yml`](examples/workflows/nightly.yml) | every night, by hand | `reusable-publish-release.yml` with `is_rolling_release: true` | `contents: write`, `actions: read` |
 | [`examples/workflows/tag.yml`](examples/workflows/tag.yml) | push of a `v*` tag, by hand with `release_tag` | `reusable-publish-release.yml` with `is_rolling_release: false` | `contents: write`, `actions: read` |
 
+- Use `diff.yml` to see the changes of the FreeCAD files in each pull request. It needs no config. It uses
+  `@main`, because `v0.10.0` does not have this workflow.
 - Use `ci.yml` to check every change: the dry run checks the config and that the source files exist.
   It writes no files.
 - Use `nightly.yml` for a download of the latest state. Each run replaces the assets of the release `nightly`.
@@ -465,6 +524,18 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
   release. Only the cleanup of old assets is skipped completely.
 - If you publish a versioned release again with fewer files, it keeps its older assets. Its notes then list
   fewer assets than the release holds.
+
+#### Inputs of `reusable-diff-freecad.yml`
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `comment` | `true` | `true`: also write the changes as a pull request comment. `false`: only the job summary. |
+| `container_image` | `""` | Image that runs the comparison. Empty: the reference of the workflow selects a `tools` image, in the same way as in [Pinning](#pinning). |
+| `runner` | `ubuntu-latest` | Runner label. |
+
+The comment needs `pull-requests: write`. If the token does not have it, for example in a pull request from a fork, the
+job shows a warning and writes only the job summary. The job fails if the event is not `pull_request`. A long comparison
+is cut, and the text says how many lines are missing.
 
 #### Pinning
 
@@ -1848,6 +1919,7 @@ freecad_tools/
 │   ├── export.py                       # Entry point (user runs this)
 │   ├── fc_export.py                    # FreeCAD integration (runs inside FreeCAD)
 │   ├── lib3mf_utils.py                 # 3MF creation (runs in venv)
+│   ├── freecad_diff.py                 # Text and diffs of FreeCAD files (freecad-diff)
 │   ├── git_utils.py                    # Git metadata extraction
 │   ├── techdraw_export.py              # TechDraw PDF export (runs in FreeCAD GUI)
 │   ├── techdraw_pdf.py                 # PDF merging/cover page (runs in venv)
@@ -1866,7 +1938,7 @@ freecad_tools/
 │   ├── example.3mf                     # Sample output
 │   ├── config.yml                      # Unified example config
 │   ├── pre-commit-config.yaml.example  # Hook setup template
-│   └── workflows/                      # Caller workflows: ci.yml, nightly.yml, tag.yml
+│   └── workflows/                      # Caller workflows: ci.yml, diff.yml, nightly.yml, tag.yml
 │
 ├── .pre-commit-hooks.yaml              # Hook definitions for projects
 ├── pyproject.toml                      # Python dependencies
