@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `freecad-diff` does not show a changed imported shape if FreeCAD only changed the state flags in its data.
+
 ### Changed
 
 - The README contains only user documentation. The sections on tests, release checks and the project structure are

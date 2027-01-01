@@ -85,6 +85,7 @@ NO_GEOMETRY = -2000
 FLOAT = re.compile(r"[-+]?(\d+\.\d*|\.\d+|\d+(?=[eE]))([eE][-+]?\d+)?")
 LONG_FLOAT = re.compile(r"(?<![\w.])\d+\.\d{7,}(?:[eE][-+]?\d+)?")
 BREP_FLOAT = re.compile(rb"-?\d+\.\d+(?:[eE][-+]?\d+)?")
+BREP_FLAGS = re.compile(rb"^[01]{7}\r?$", re.MULTILINE)  # state of a shape in memory
 ABSOLUTE_FCSTD = re.compile(r"(?:[A-Za-z]:[\\/]|/)[^\"'<>|=\n]*[\\/]([^\"'<>|=\\/\n]+\.fcstd)", re.IGNORECASE)
 GEOMETRY_LINE = re.compile(r"geometry (\d+): (\w+)")
 DEFAULT_VALUE = re.compile(r"\w+ = (0|1|false|true|\(0, 0, 0\))")
@@ -217,6 +218,7 @@ class _Archive:
                 return "too large"
             data = self._zip.read(name)
             if name.lower().endswith(".brp"):  # each save changes the last digits of the coordinates
+                data = BREP_FLAGS.sub(b"", data)
                 data = BREP_FLOAT.sub(lambda m: _number(m.group().decode()).encode(), data)
             return "#" + _digest(data)
         except Exception:  # a missing or damaged part must not hide the rest of the document

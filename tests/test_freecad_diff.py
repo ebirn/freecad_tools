@@ -200,6 +200,8 @@ def test_imported_shape_shows_changes_but_no_noise():
     assert one[0].startswith("Shape = #")
     assert shape(b"1 -0.16137103514809767 0.00000000000000651") == one
     assert shape(b"1 -0.16237103514809761 0.00000000000000000") != one
+    # FreeCAD changes the state flags of a part of the shape when it recomputes the document
+    assert shape(b"Ve\n0100000\n+2") == shape(b"Ve\n1100000\n+2")
 
 
 # --- sketches --------------------------------------------------------------
