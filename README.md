@@ -284,7 +284,7 @@ With `-v`, the log also shows the vertices and triangles of each body.
 
 ### Compare FreeCAD Files
 
-`freecad-diff` shows FreeCAD files and their changes as text. It needs no FreeCAD and no config, and it changes no
+`freecad-diff` shows FreeCAD files and their changes as text. It needs no config, and FreeCAD only for pictures, and it changes no
 `.FCStd` file.
 
 ```bash
@@ -292,6 +292,7 @@ freecad-diff Old.FCStd New.FCStd   # compare two files
 freecad-diff --base main           # compare the .FCStd files of HEAD with the point where it left main
 freecad-diff Quad.FCStd            # print one file as text
 freecad-diff --setup-git --global  # make "git diff" readable in all repositories
+freecad-diff --images . Old.FCStd New.FCStd  # also draw the changed bodies: New.png
 ```
 
 The comparison has one block per changed object, with its name, type and label:
@@ -333,6 +334,30 @@ Run the command again if you move `freecad_tools`. If the `.gitattributes` of a 
 After that, `git diff`, `git show` and `git log -p` show the text for `.FCStd` files. Capital and small letters in the
 extension make no difference. GitHub does not use diff drivers. For pull requests,
 use [`reusable-diff-freecad.yml`](#reusable-github-workflows-for-consumer-repos).
+
+#### Pictures of the Changes
+
+`--images FOLDER` writes one PNG for each changed document, for two files or with `--base`. It has one line for each
+changed body: before, after, and the difference. Added material is green, removed material is red, and the rest is
+transparent.
+
+- The position of a body makes no difference. If you move or rotate a body, the picture shows only the changes of its
+  shape, and the title has the motion, for example `moved 20 mm, rotated 90° about Z`. A body that only moved gets a
+  line of text and no picture. A mirrored body counts as changed.
+- `--colors ADDED,REMOVED` sets other colours, as names or `#rrggbb`. `--colors blue,orange` is easier to read if you
+  cannot distinguish red and green.
+- The picture contains finished parts: PartDesign bodies, and Part objects that no other shape uses. It does not contain
+  sketches, drawing pages and links.
+- It uses the shapes that are stored in the files. If you did not recompute a document before you saved it, the picture
+  shows the old shape.
+- A picture has at most 12 bodies. The text names the others.
+
+FreeCAD runs in the background and opens no window. If it is not in a standard place, set `FREECAD_CMD` to the path of
+`freecadcmd`.
+
+GitHub shows the picture in a pull request if you add it to a comment, for example with
+`gh pr comment --attach New.png` (GitHub CLI 2.99 or newer). The workflow
+[`reusable-diff-freecad.yml`](#inputs-of-reusable-diff-freecadyml) does this for you.
 
 ### Merge FreeCAD Files
 
@@ -534,8 +559,16 @@ Notes on `bundle_paths`, `generated_paths` and `asset_paths`:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `comment` | `true` | `true`: also write the changes as a pull request comment. `false`: only the job summary. |
+| `images` | `false` | `true`: also show [pictures of the changed bodies](#pictures-of-the-changes). |
+| `image_colors` | `""` | Colours of added and removed material, as in `--colors`. Empty: green and red. |
 | `container_image` | `""` | Image that runs the comparison. Empty: the reference of the workflow selects a `tools` image, in the same way as in [Pinning](#pinning). |
 | `runner` | `ubuntu-latest` | Runner label. |
+
+The pictures need `contents: write`. GitHub has no upload for pictures from a workflow, so the job stores them on the
+branch `diff-images` and links to them. The branch has one commit, with the newest pictures of each pull request.
+You can delete the branch at any time. Then old comments lose their pictures. The job also pulls the larger container
+image with FreeCAD. If you set `container_image`, that image must contain FreeCAD. If a picture is not possible, the job
+shows a warning and writes only the text.
 
 The comment needs `pull-requests: write`. If the token does not have it, for example in a pull request from a fork, the
 job shows a warning and writes only the job summary. The job fails if the event is not `pull_request`. A long comparison

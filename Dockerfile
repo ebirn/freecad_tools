@@ -32,7 +32,7 @@ COPY --from=tools /usr/local/bin/uv /usr/local/bin/uv
 RUN --mount=type=cache,target=/var/cache/apt \
     --mount=type=cache,target=/var/lib/apt/lists \
     apt-get update \
-    && apt-get install -y --no-install-recommends libxcb-cursor0
+    && apt-get install -y --no-install-recommends git libxcb-cursor0
 
 
 WORKDIR /freecad_tools

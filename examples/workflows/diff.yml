@@ -7,9 +7,12 @@ name: FreeCAD diff
   pull_request:
 
 permissions:
-  contents: read
+  contents: write  # for the pictures, on the branch diff-images. Without pictures: read
   pull-requests: write
 
 jobs:
   diff:
     uses: ebirn/freecad_tools/.github/workflows/reusable-diff-freecad.yml@main
+    with:
+      images: true
+      # image_colors: blue,orange  # added, removed. Default: green and red
