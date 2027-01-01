@@ -334,6 +334,61 @@ After that, `git diff`, `git show` and `git log -p` show the text for `.FCStd` f
 extension make no difference. GitHub does not use diff drivers. For pull requests,
 use [`reusable-diff-freecad.yml`](#reusable-github-workflows-for-consumer-repos).
 
+### Merge FreeCAD Files
+
+`freecad-merge` merges two versions of a FreeCAD file that have a common base. It compares objects and properties, so
+two people can change different parts of the same file.
+
+Set it up once, and `git merge` uses it for `.FCStd` files. The command also sets up
+[`freecad-diff`](#compare-freecad-files):
+
+```bash
+freecad-merge --setup-git --global  # for all repositories on your computer
+freecad-merge --setup-git           # for one repository: run it in each clone, and commit .gitattributes
+```
+
+GitHub does not use merge drivers. If GitHub shows a conflict in an `.FCStd` file, merge on your computer and push:
+
+```bash
+git switch my-branch
+git fetch origin
+git merge origin/main
+```
+
+You can also merge three files without git:
+
+```bash
+freecad-merge Base.FCStd Ours.FCStd Theirs.FCStd -o Merged.FCStd
+```
+
+"Ours" is the version on your branch and "theirs" is the version that you merge into it. In a `git rebase`, git swaps the
+two. The report shows the changes from theirs and the conflicts:
+
+```text
+Quad.FCStd: 3 changes from theirs, 1 conflicts
+  add HandHole
+  add HandJig
+  set view settings of DrillJig
+  CONFLICT Parameters.JigStop: base JigStop = 4 | ours JigStop = 7 | theirs JigStop = 6
+```
+
+- If both sides changed the same property in different ways, that is a conflict. The file is complete and keeps ours for
+  this property. Open it in FreeCAD, set the value that you want, save it, and run `git add` and `git commit`.
+- A sketch is one unit. Changes in the same sketch on both sides are a conflict. Spreadsheet cells merge one by one.
+- A drawing symbol (SVG) is one value. If a script creates your drawings, run it again after the merge.
+- View settings never cause a conflict. If both sides changed the view of an object, ours stays, and the report has a
+  note.
+- If both sides added an object with the same automatic name, such as `Sketch012`, the one of theirs gets a new name.
+- Read the notes in the report. For example, a fillet can select another edge if the other side changed the model below
+  it. The tool cannot detect this.
+
+The merge starts FreeCAD in the background to calculate the shapes again. This can take a minute or more for a large
+document. If FreeCAD is not in a standard place, set `FREECAD_CMD` to the path of `freecadcmd`. If FreeCAD is not
+installed, or if an object fails, the merge ends with a conflict, because the shapes in the file are out of date.
+`--no-recompute` skips this step. The tool does not work with files in Git LFS.
+
+Exit codes: 0 if the merge is complete, 1 if there are conflicts, 2 if a file is not readable or the call is wrong.
+
 ### Container Image Workflow
 
 `.github/workflows/build-container-image.yml` builds two container images and publishes them to GHCR.

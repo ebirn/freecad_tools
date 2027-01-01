@@ -1467,3 +1467,67 @@ def test_bom_assembly_finds_the_bom_by_the_assembly_or_its_own_name(name, exampl
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestMergeIntegration:
+    """freecad_merge.py with the real FreeCAD: the merged file has the calculated shapes of both edits."""
+
+    def _save(self, path, edit=None):
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("MergeTest")
+        try:
+            box = doc.addObject("Part::Box", "Plate")
+            box.Length, box.Width, box.Height = 10, 10, 10
+            drill = doc.addObject("Part::Cylinder", "Drill")
+            drill.Radius, drill.Height = 1, 10
+            drill.setExpression("Height", "Plate.Height")
+            cut = doc.addObject("Part::Cut", "Part")
+            cut.Base, cut.Tool = box, drill
+            if edit:
+                edit(doc)
+            doc.recompute()
+            doc.saveAs(str(path))
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    def _merge(self, tmp_path, ours, theirs):
+        paths = [tmp_path / f"{n}.FCStd" for n in ("base", "ours", "theirs", "merged")]
+        for path, edit in zip(paths, (None, ours, theirs), strict=False):
+            self._save(path, edit)
+        command = [shutil.which("python3"), str(_tools_dir / "freecad_merge.py"), *map(str, paths[:3]), "-o"]
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "PYTHONPATH")}
+        run = subprocess.run([*command, str(paths[3])], capture_output=True, text=True, timeout=120, env=env)
+        return run, paths[3]
+
+    @skip_if_no_freecad
+    def test_shapes_have_the_edits_of_both_sides(self, tmp_path):
+        import FreeCAD
+
+        def theirs(doc):
+            doc.Plate.Height = 30
+            doc.addObject("Part::Sphere", "Ball").Radius = 2
+
+        run, path = self._merge(tmp_path, lambda doc: setattr(doc.Plate, "Length", 20), theirs)
+        assert run.returncode == 0, run.stderr
+        doc = FreeCAD.openDocument(str(path))
+        try:
+            assert doc.Plate.Shape.Volume == pytest.approx(20 * 10 * 30)
+            assert doc.Drill.Height.Value == pytest.approx(30)
+            # a quarter of the drill is in the corner of the plate
+            assert doc.Part.Shape.Volume == pytest.approx(6000 - 30 * 3.14159265 / 4, abs=1e-3)
+            assert doc.Ball.Shape.isValid()
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_object_that_fails_after_the_merge_is_a_conflict(self, tmp_path):
+        def theirs(doc):  # 4 mm fits the plate of 10 mm, but not the one of 5 mm in ours
+            fillet = doc.addObject("Part::Fillet", "Round")
+            fillet.Base = doc.Plate
+            fillet.Edges = [(i, 4.0, 4.0) for i in range(1, 13)]
+
+        run, path = self._merge(tmp_path, lambda doc: setattr(doc.Plate, "Height", 5), theirs)
+        assert run.returncode == 1
+        assert "CONFLICT Round: has a broken shape after the merge" in run.stderr
+        assert path.exists()

@@ -122,6 +122,15 @@ CLI: `python3 tools/export.py [config_file] [options]`, installed as `freecad-ex
 Git runs it as a diff driver with any Python, so it imports only the standard library. When you change its output, check
 that two saves of the same document give no difference.
 
+`tools/freecad_merge.py`, installed as `freecad-merge`, is the merge driver for git. It uses the property texts of
+`freecad_diff.py` and imports only the standard library, too. It starts `tools/fc_recompute.py` in freecadcmd. Rules for
+changes:
+
+- Never drop an edit of theirs without a conflict or a note.
+- freecadcmd saves no `GuiDocument.xml`. The view settings come from the merged file.
+- FreeCAD reads the parts of the archive in the order in which the XML names them. `write_document()` keeps that order.
+  In another order, shapes load as empty and FreeCAD shows no error.
+
 User documentation of each mode: README.md "Command-Line Interface", "Inspect a Document", "Batch Runs",
 "Printables Upload Package", "Output Root Override", "Diagnosing setup issues".
 
