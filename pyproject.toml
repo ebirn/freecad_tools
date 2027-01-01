@@ -1,6 +1,6 @@
 [project]
 name = "freecad-tools"
-version = "0.11.0"
+version = "0.12.0"
 description = "Export FreeCAD designs to 3MF format for 3D printing"
 license = "MIT"
 requires-python = ">=3.10"
