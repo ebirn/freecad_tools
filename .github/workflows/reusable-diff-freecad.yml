@@ -3,6 +3,7 @@
 # Audience: consumer repos (FreeCAD projects using freecad_tools).
 # Trigger: workflow_call from a workflow with the pull_request event.
 # Runs freecad-diff in the slim container image (no FreeCAD). Writes a job summary and one pull request comment.
+# With the input images, it also draws the changed bodies in the image with FreeCAD and stores the pictures on a branch.
 
 name: Diff FreeCAD Files
 
@@ -16,6 +17,16 @@ on:
         type: boolean
       container_image:
         description: Container image that runs the comparison. If empty, the ref of this workflow selects it.
+        required: false
+        default: ""
+        type: string
+      images:
+        description: Also show pictures of the changed bodies (needs contents write, for the branch diff-images)
+        required: false
+        default: false
+        type: boolean
+      image_colors:
+        description: Colours for added and removed material, as names or "#rrggbb", for example "blue,orange"
         required: false
         default: ""
         type: string
@@ -101,7 +112,115 @@ jobs:
           )
           docker run "${docker_args[@]}" "$DIFF_IMAGE" /freecad_tools/tools/freecad_diff.py \
             --base "$BASE_SHA" --head "$HEAD_SHA" --markdown > "$RUNNER_TEMP/freecad-diff.md"
-          cat "$RUNNER_TEMP/freecad-diff.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # If a step for the pictures fails, the comparison as text stays as it is.
+      - name: Draw the changed bodies
+        if: inputs.images
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          IMAGE_COLORS: ${{ inputs.image_colors }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if ! grep -q '^### ' "$RUNNER_TEMP/freecad-diff.md"; then
+            echo "No .FCStd file changed: no pictures."
+            exit 0
+          fi
+          if [[ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo "A pull request from a fork gets no pictures: its token cannot store them."
+            exit 0
+          fi
+          # The image with FreeCAD has the same version. An image of your own must contain FreeCAD.
+          image="${DIFF_IMAGE/%:latest/:freecad-latest}"
+          image="${image/:tools-/:freecad-}"
+          if ! docker pull --quiet "$image"; then
+            echo "::warning::No pictures: cannot pull the container image $image."
+            exit 0
+          fi
+          folder="$RUNNER_TEMP/freecad-diff-images"
+          mkdir -p "$folder"
+          docker_args=(
+            --rm
+            --network none
+            -v "$GITHUB_WORKSPACE:/project:ro"
+            -v "$folder:/images"
+            --workdir /project
+            -e HOME=/tmp
+            -e GIT_CONFIG_COUNT=1
+            -e GIT_CONFIG_KEY_0=safe.directory
+            -e GIT_CONFIG_VALUE_0=/project
+            --entrypoint /freecad_tools/.venv/bin/python
+          )
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/diff-images/pr-$NUMBER/${HEAD_SHA:0:7}"
+          options=(--images /images --image-url "$url")
+          if [[ -n "$IMAGE_COLORS" ]]; then
+            options+=(--colors "$IMAGE_COLORS")
+          fi
+          if ! timeout 900 docker run "${docker_args[@]}" "$image" /freecad_tools/tools/freecad_diff.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --markdown "${options[@]}" > "$RUNNER_TEMP/with-images.md"; then
+            echo "::warning::No pictures: the comparison with FreeCAD failed. See the log of this step."
+          fi
+
+      # The branch has one commit without a parent, so old pictures do not stay in the history.
+      - name: Store the pictures
+        if: inputs.images
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/freecad-diff-images"
+          result="$RUNNER_TEMP/with-images.md"
+          if ! grep -q '^### ' "$result" 2>/dev/null; then
+            exit 0
+          fi
+          if [[ -z "$(find "$folder" -maxdepth 1 -type f -name '*.png')" ]]; then
+            cp "$result" "$RUNNER_TEMP/freecad-diff.md"  # it can have notes, such as a moved body
+            exit 0
+          fi
+          export GIT_CONFIG_COUNT=3
+          export GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader"
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1="github-actions[bot]"
+          export GIT_CONFIG_KEY_2=user.email
+          export GIT_CONFIG_VALUE_2="41898282+github-actions[bot]@users.noreply.github.com"
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          ref="refs/heads/diff-images"
+          work="$RUNNER_TEMP/freecad-diff-branch"
+          git init --quiet "$work"
+          cd "$work"
+          # Another pull request can write at the same time: then start again from its result.
+          for _ in 1 2 3 4 5; do
+            old="$(git ls-remote "$remote" "$ref" | cut -f 1)" || break
+            git read-tree --empty
+            if [[ -n "$old" ]]; then
+              git fetch --quiet --depth 1 "$remote" "$ref" || continue
+              git read-tree FETCH_HEAD
+              old="$(git rev-parse FETCH_HEAD)"
+              git rm -r --quiet --cached --ignore-unmatch "pr-$NUMBER"
+            fi
+            while IFS= read -r -d '' file; do
+              blob="$(git hash-object -w --no-filters "$file")"
+              git update-index --add --cacheinfo "100644,$blob,pr-$NUMBER/${HEAD_SHA:0:7}/$(basename "$file")"
+            done < <(find "$folder" -maxdepth 1 -type f -name '*.png' -print0)
+            commit="$(git commit-tree "$(git write-tree)" -m "Pictures of the FreeCAD changes in pull requests")"
+            if git push --quiet --force-with-lease="$ref:$old" "$remote" "$commit:$ref"; then
+              cp "$result" "$RUNNER_TEMP/freecad-diff.md"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::warning::Cannot store the pictures. For pictures, the caller needs 'contents: write'."
+
+      - name: Write job summary
+        shell: bash
+        run: cat "$RUNNER_TEMP/freecad-diff.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write pull request comment
         if: inputs.comment

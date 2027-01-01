@@ -993,3 +993,138 @@ class TestDiffComment:
         output, _ = _write_comment(tmp_path, CHANGES, fail=fail)
 
         assert "::warning::" in output and "pull-requests: write" in output
+
+
+# --- reusable-diff-freecad.yml: pictures ------------------------------------
+
+HEAD = "0123456789abcdef"
+
+
+def _diff_step(name, tmp_path, inputs=None, **env):
+    (job,) = yaml.safe_load(DIFF_WORKFLOW.read_text())["jobs"].values()
+    step = next(s for s in job["steps"] if s.get("name") == name)
+    base = {
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_SERVER_URL": f"file://{tmp_path}",
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "HEAD_SHA": HEAD,
+        "HEAD_REPOSITORY": "owner/repo",
+        "NUMBER": "7",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    full = _base_env(tmp_path, {k: _expand(v, inputs or {}) for k, v in step["env"].items()} | base | env)
+    (tmp_path / "fake-bin" / "docker").write_text(
+        f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{tmp_path}/docker"\n'
+        '[[ "$1" == "${DOCKER_FAIL:-}" ]] && exit 1\n[[ "$1" == run ]] && echo "### with pictures"\nexit 0\n'
+    )
+    result = _run_script(step["run"], tmp_path, full)
+    assert result.returncode == 0, result.stderr
+    log = tmp_path / "docker"
+    return result.stdout, log.read_text() if log.exists() else ""
+
+
+class TestDrawStep:
+    INPUTS = {"image_colors": ""}
+
+    @pytest.mark.parametrize(
+        ("image", "expected"),
+        [
+            (f"{TOOLS_IMAGE}:latest", f"{TOOLS_IMAGE}:freecad-latest"),
+            (f"{TOOLS_IMAGE}:tools-v0.12.0", f"{TOOLS_IMAGE}:freecad-v0.12.0"),
+            ("example.org/own:1", "example.org/own:1"),
+        ],
+    )
+    def test_uses_the_image_with_freecad(self, tmp_path, image, expected):
+        (tmp_path / "freecad-diff.md").write_text(CHANGES)
+        _, docker = _diff_step("Draw the changed bodies", tmp_path, self.INPUTS, DIFF_IMAGE=image)
+
+        pull, run = docker.splitlines()
+        assert pull == f"pull --quiet {expected}"
+        assert "--network none" in run and "/project:ro" in run and "TOKEN" not in run
+        assert f"--image-url file://{tmp_path}/owner/repo/raw/diff-images/pr-7/0123456" in run
+        assert "--colors" not in run
+        assert (tmp_path / "with-images.md").read_text() == "### with pictures\n"
+
+    def test_passes_the_colors_on(self, tmp_path):
+        (tmp_path / "freecad-diff.md").write_text(CHANGES)
+        _, docker = _diff_step(
+            "Draw the changed bodies", tmp_path, {"image_colors": "blue,orange"}, DIFF_IMAGE=f"{TOOLS_IMAGE}:latest"
+        )
+
+        assert docker.rstrip().endswith("--colors blue,orange")
+
+    @pytest.mark.parametrize(
+        ("markdown", "repository"), [("No `.FCStd` file changed.\n", "owner/repo"), (CHANGES, "someone/fork")]
+    )
+    def test_nothing_to_do(self, tmp_path, markdown, repository):
+        (tmp_path / "freecad-diff.md").write_text(markdown)
+        _, docker = _diff_step("Draw the changed bodies", tmp_path, self.INPUTS, HEAD_REPOSITORY=repository)
+
+        assert docker == ""
+
+    @pytest.mark.parametrize("command", ["pull", "run"])
+    def test_failure_is_only_a_warning(self, tmp_path, command):
+        (tmp_path / "freecad-diff.md").write_text(CHANGES)
+        output, _ = _diff_step(
+            "Draw the changed bodies", tmp_path, self.INPUTS, DIFF_IMAGE=f"{TOOLS_IMAGE}:latest", DOCKER_FAIL=command
+        )
+
+        assert "::warning::No pictures" in output
+        assert (tmp_path / "freecad-diff.md").read_text() == CHANGES
+
+
+class TestStoreStep:
+    @pytest.fixture
+    def remote(self, tmp_path, monkeypatch):
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            monkeypatch.delenv(name, raising=False)
+        path = tmp_path / "owner" / "repo.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", str(path)], check=True)
+        return path
+
+    def _store(self, tmp_path, names=("Quad.png",), **env):
+        (tmp_path / "freecad-diff.md").write_text(CHANGES)
+        (tmp_path / "with-images.md").write_text("### with pictures\n")
+        folder = tmp_path / "freecad-diff-images"
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(tmp_path / "freecad-diff-branch", ignore_errors=True)
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_bytes(name.encode())
+        output, _ = _diff_step("Store the pictures", tmp_path, **env)
+        return output, (tmp_path / "freecad-diff.md").read_text()
+
+    def _git(self, remote, *args):
+        return subprocess.run(["git", *args], cwd=remote, check=True, capture_output=True, text=True).stdout
+
+    def test_keeps_only_the_newest_pictures_of_each_pull_request(self, tmp_path, remote):
+        for number, head, names in (
+            ("7", HEAD, ("Quad.png", "Lid.png")),
+            ("8", HEAD, ("Quad.png",)),
+            ("7", "fedcba9876", ("Quad.png",)),
+        ):
+            output, markdown = self._store(tmp_path, names, NUMBER=number, HEAD_SHA=head)
+            assert output == "" and markdown == "### with pictures\n"
+
+        files = self._git(remote, "ls-tree", "-r", "--name-only", "diff-images").split()
+        assert files == ["pr-7/fedcba9/Quad.png", "pr-8/0123456/Quad.png"]
+        assert self._git(remote, "rev-list", "--count", "diff-images").strip() == "1"
+        assert self._git(remote, "show", "diff-images:pr-7/fedcba9/Quad.png") == "Quad.png"
+
+    def test_read_only_token_gives_a_warning(self, tmp_path, remote):
+        hook = remote / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        (tmp_path / "fake-bin").mkdir()
+        (tmp_path / "fake-bin" / "sleep").write_text("#!/bin/sh\n")
+        (tmp_path / "fake-bin" / "sleep").chmod(0o755)
+        output, markdown = self._store(tmp_path)
+
+        assert "contents: write" in output and markdown == CHANGES
+
+    def test_notes_without_a_picture(self, tmp_path, remote):
+        _, markdown = self._store(tmp_path, names=())
+
+        assert markdown == "### with pictures\n"
+        assert self._git(remote, "branch") == ""
