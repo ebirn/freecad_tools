@@ -9,4 +9,5 @@ jobs:
     uses: ./.github/workflows/reusable-diff-freecad.yml
     with:
       images: true
+      image_colors: blue,orange
       container_image: ghcr.io/ebirn/freecad_tools:tools-452bfa6
