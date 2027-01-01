@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.12.0`.
+  `diff.yml` also shows the pictures.
+
 ## [v0.12.0] - 2027-01-01
 
 ### Added

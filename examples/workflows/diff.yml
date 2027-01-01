@@ -1,6 +1,5 @@
 # Shows the changes of the FreeCAD files in each pull request, as a job summary and as a comment.
 # Copy to .github/workflows/diff.yml. It needs no config.
-# Uses main, because no release has this workflow yet. From the first release after v0.10.0, pin the release.
 name: FreeCAD diff
 
 "on":
@@ -12,7 +11,7 @@ permissions:
 
 jobs:
   diff:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-diff-freecad.yml@main
+    uses: ebirn/freecad_tools/.github/workflows/reusable-diff-freecad.yml@v0.12.0
     with:
       images: true
       # image_colors: blue,orange  # added, removed. Default: green and red
