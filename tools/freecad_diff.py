@@ -472,6 +472,8 @@ class Diff:
     added: int = 0
     removed: int = 0
     lines: list = field(default_factory=list)
+    picture: str = ""  # path or address
+    notes: list = field(default_factory=list)  # for bodies without a picture
 
     def summary(self):
         if not self.lines:
@@ -532,8 +534,11 @@ def changed_files(base, head):
     return files
 
 
-def git_diffs(base, head):
-    """[(title, Diff or error text)] between the merge base of the two revisions and head."""
+def git_diffs(base, head, draw=None):
+    """[(title, Diff or error text)] between the merge base of the two revisions and head.
+
+    `draw(name, old bytes, new bytes, Diff)` adds the picture, if both versions exist.
+    """
     for revision in (base, head):
         if revision.startswith("-"):
             raise FcstdError(f"not a revision: {revision}")
@@ -544,9 +549,12 @@ def git_diffs(base, head):
         title = _clean(title.encode(errors="surrogateescape").decode(errors="replace"))
         title += " (new file)" if old is None else " (deleted)" if new is None else ""
         try:
-            before = read_document(_git("cat-file", "blob", f"{start}:{old}")) if old else {}
-            after = read_document(_git("cat-file", "blob", f"{head}:{new}")) if new else {}
-            results.append((title, diff_documents(before, after)))
+            before = _git("cat-file", "blob", f"{start}:{old}") if old else None
+            after = _git("cat-file", "blob", f"{head}:{new}") if new else None
+            diff = diff_documents(*(read_document(data) if data else {} for data in (before, after)))
+            if draw and before and after:
+                draw(Path(new).stem, before, after, diff)
+            results.append((title, diff))
         except FcstdError as error:
             results.append((title, f"Cannot compare this file: {error}"))
     return results
@@ -555,9 +563,18 @@ def git_diffs(base, head):
 def format_text(results):
     parts = []
     for title, diff in results:
-        body = diff if isinstance(diff, str) else "\n".join([diff.summary(), "", *diff.lines]).rstrip()
+        if isinstance(diff, str):
+            body = diff
+        else:
+            picture = [f"Picture: {diff.picture}"] * bool(diff.picture)
+            body = "\n".join([diff.summary(), *picture, *diff.notes, "", *diff.lines]).rstrip()
         parts.append(f"=== {title}\n{body}\n")
     return "\n".join(parts) or "No .FCStd file changed.\n"
+
+
+def _plain(text):
+    """Text from a document that cannot make a link, a picture, a mention or HTML in Markdown."""
+    return re.sub(r"([\\`*_{}\[\]()<>#!|~&@])", lambda m: f"&#{ord(m.group())};", text)
 
 
 def format_markdown(results, limit=MAX_MARKDOWN):
@@ -572,6 +589,10 @@ def format_markdown(results, limit=MAX_MARKDOWN):
             parts.append(diff + "\n")
             continue
         parts.append(diff.summary() + "\n")
+        if diff.picture:
+            parts.append(f"![Changed bodies of {_plain(title)}]({diff.picture})\n")
+        if diff.notes:
+            parts.append("\n".join(f"- {_plain(note)}" for note in diff.notes) + "\n")
         if not diff.lines:
             continue
         share = budget // (len(results) - number)
@@ -642,12 +663,22 @@ def setup_git(all_repositories=False):
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="freecad-diff", description="Show FreeCAD documents and their changes as text. Needs no FreeCAD."
+        prog="freecad-diff",
+        description="Show FreeCAD documents and their changes as text. Only --images needs FreeCAD.",
     )
     parser.add_argument("files", nargs="*", metavar="FILE", help="one file: print it as text; two files: compare them")
     parser.add_argument("--base", metavar="REV", help="compare the .FCStd files of --head with this git revision")
     parser.add_argument("--head", metavar="REV", default="HEAD", help="git revision for --base (default: HEAD)")
     parser.add_argument("--markdown", action="store_true", help="write the comparison as Markdown")
+    parser.add_argument(
+        "--images", metavar="FOLDER", help="also draw the changed bodies, one PNG per document (needs FreeCAD)"
+    )
+    parser.add_argument(
+        "--colors",
+        metavar="ADDED,REMOVED",
+        help="colours for --images, as names or #rrggbb, for example blue,orange (default: green and red)",
+    )
+    parser.add_argument("--image-url", metavar="URL", help="for --markdown: the address of the image folder")
     parser.add_argument("--setup-git", action="store_true", help="make git use this tool in this repository")
     parser.add_argument(
         "--global", dest="all_repositories", action="store_true", help="--setup-git for all repositories"
@@ -656,12 +687,41 @@ def _parser():
     return parser
 
 
+def _drawer(args):
+    """The function that draws the picture of one document into the folder --images."""
+    if __package__:  # imported here: freecad-diff without --images needs only the standard library
+        from . import freecad_visual
+    else:
+        import freecad_visual  # pylint: disable=import-error
+    colors = freecad_visual.parse_colors(args.colors or freecad_visual.DEFAULT_COLORS)
+    freecadcmd = freecad_visual.find_freecadcmd()
+    used = set()
+
+    def draw(stem, old, new, diff):
+        name = stem = re.sub(r"[^\w.-]+", "_", stem, flags=re.ASCII).strip("._") or "document"
+        while name.lower() in used:  # the same file name in two folders
+            name = f"{stem}-{len(used) + 1}"
+        used.add(name.lower())
+        try:
+            picture = freecad_visual.compare(old, new, Path(args.images) / f"{name}.png", colors, freecadcmd)
+        except Exception as error:  # the text is still useful
+            logger.warning("No picture of %s: %s", stem, error)
+            diff.notes = [f"No picture: {error}"]
+            return
+        diff.notes = picture.notes
+        if picture.path:
+            diff.picture = f"{args.image_url.rstrip('/')}/{name}.png" if args.image_url else picture.path.as_posix()
+
+    return draw
+
+
 def _run(args, write):
     if args.setup_git:
         write("\n".join(setup_git(args.all_repositories)) + "\n")
         return 0
+    draw = _drawer(args) if args.images else None
     if args.base:
-        results = git_diffs(args.base, args.head)
+        results = git_diffs(args.base, args.head, draw)
     elif len(args.files) == 1:
         try:
             write(dump(Path(args.files[0]).read_bytes()))
@@ -671,8 +731,11 @@ def _run(args, write):
             write(f"({error})\n")  # an error here would make git stop the whole diff or log
         return 0
     else:
-        old, new = (read_document(Path(f).read_bytes()) for f in args.files)
-        results = [(f"{args.files[0]} -> {args.files[1]}", diff_documents(old, new))]
+        old, new = (Path(f).read_bytes() for f in args.files)
+        diff = diff_documents(read_document(old), read_document(new))
+        if draw:
+            draw(Path(args.files[1]).stem, old, new, diff)
+        results = [(f"{args.files[0]} -> {args.files[1]}", diff)]
     write(format_markdown(results) if args.markdown else format_text(results))
     return 0
 
@@ -682,7 +745,13 @@ def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
     modes = [bool(args.files), bool(args.base), args.setup_git]
-    if sum(modes) != 1 or len(args.files) > 2 or (args.all_repositories and not args.setup_git):
+    if (
+        sum(modes) != 1
+        or len(args.files) > 2
+        or (args.all_repositories and not args.setup_git)
+        or (args.images and not args.base and len(args.files) != 2)
+        or ((args.colors or args.image_url) and not args.images)
+    ):
         parser.print_usage(sys.stderr)
         logger.error("Give one file, two files, --base REV or --setup-git.")
         return 2

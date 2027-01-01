@@ -122,6 +122,14 @@ CLI: `python3 tools/export.py [config_file] [options]`, installed as `freecad-ex
 Git runs it as a diff driver with any Python, so it imports only the standard library. When you change its output, check
 that two saves of the same document give no difference.
 
+`freecad-diff --images` imports `tools/freecad_visual.py`, which needs numpy, Pillow and manifold3d. It opens no document:
+it takes the stored shapes from the archives. `tools/fc_shape_diff.py` compares them in freecadcmd, and
+`tools/shape_align.py` finds the motion of a body. Rules for changes:
+
+- A cut in FreeCAD can crash, hang, or give a wrong result without an error. Keep the check of the volumes, the timeout
+  and the second way with meshes.
+- The drawing uses no FreeCAD GUI, so that it works without a display and opens no window.
+
 `tools/freecad_merge.py`, installed as `freecad-merge`, is the merge driver for git. It uses the property texts of
 `freecad_diff.py` and imports only the standard library, too. It starts `tools/fc_recompute.py` in freecadcmd. Rules for
 changes:

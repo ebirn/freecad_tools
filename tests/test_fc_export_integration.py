@@ -1531,3 +1531,49 @@ class TestMergeIntegration:
         assert run.returncode == 1
         assert "CONFLICT Round: has a broken shape after the merge" in run.stderr
         assert path.exists()
+
+
+class TestPictureIntegration:
+    """freecad-diff --images with the real FreeCAD."""
+
+    def _bodies(self, path, edit):
+        import FreeCAD
+
+        doc = FreeCAD.newDocument("PictureTest")
+        try:
+            for name, size in (("Plate", (40, 20, 5)), ("Block", (10, 12, 14)), ("Lid", (30, 20, 3))):
+                box = doc.addObject("Part::Box", name + "Box")
+                box.Length, box.Width, box.Height = size
+                mark = doc.addObject("Part::Cylinder", name + "Mark")
+                mark.Radius, mark.Height, mark.Placement.Base = 2, 50, FreeCAD.Vector(4, 5, -1)
+                cut = doc.addObject("Part::Cut", name)
+                cut.Base, cut.Tool = box, mark
+            edit(doc, FreeCAD)
+            doc.recompute()
+            doc.saveAs(str(path))
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+    @skip_if_no_freecad
+    def test_picture_shows_the_shape_and_names_the_motion(self, tmp_path):
+        def edit(doc, app):
+            doc.PlateMark.Radius = 3
+            doc.Plate.Placement = app.Placement(app.Vector(50, 0, 0), app.Rotation(app.Vector(0, 0, 1), 90))
+            doc.Block.Placement.Base.x = 25
+
+        self._bodies(tmp_path / "Old.FCStd", lambda doc, app: None)
+        self._bodies(tmp_path / "New.FCStd", edit)
+        python = os.environ.get("FREECAD_TOOLS_LIB3MF_PYTHON") or str(_tools_dir.parent / ".venv" / "bin" / "python")
+        files = [str(tmp_path / f"{n}.FCStd") for n in ("Old", "New")]
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "PYTHONPATH")}
+        run = subprocess.run(
+            [python, str(_tools_dir / "freecad_diff.py"), *files, "--images", str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+        assert run.returncode == 0, run.stderr
+        assert "Block: same shape, moved 25 mm" in run.stdout
+        assert "Lid" not in run.stdout.split("\n\n")[0]
+        assert (tmp_path / "New.png").read_bytes()[16:24] == (2100).to_bytes(4, "big") + (660).to_bytes(4, "big")

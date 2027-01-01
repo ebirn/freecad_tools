@@ -11,6 +11,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `freecad-merge --setup-git` makes `git merge` use it for `.FCStd` files. Changes of the same property on both sides are
   conflicts, which the report lists with their values.
 
+- `freecad-diff --images FOLDER` draws the changed bodies of a document as a PNG: before, after, and the added and removed
+  material. The position of a body makes no difference. `--colors` sets other colours than green and red.
+- `reusable-diff-freecad.yml` shows these pictures in the pull request comment with the input `images: true`. This needs
+  `contents: write`, because the pictures are on the branch `diff-images`.
+
 ### Fixed
 
 - `freecad-diff` does not show a changed imported shape if FreeCAD only changed the state flags in its data.
