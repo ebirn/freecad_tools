@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 freecad-export = "tools.export:main"
 freecad-diff = "tools.freecad_diff:main"
+freecad-merge = "tools.freecad_merge:main"
 
 [project.urls]
 Homepage = "https://github.com/ebirn/freecad_tools"

@@ -605,29 +605,36 @@ def _global_attributes_file():
     return Path(base) / "git" / "attributes"
 
 
+def git_setup_target(all_repositories):
+    """(scope option of git config, attributes file)"""
+    if all_repositories:
+        return "--global", _global_attributes_file()
+    return "--local", Path(_git("rev-parse", "--show-toplevel").decode().strip()) / ".gitattributes"
+
+
+def add_attribute(path, attribute, commit):
+    """Add a line for .FCStd files to an attributes file, if the file does not use the attribute yet."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if attribute in text:
+        return f"{path} already has {attribute}."
+    separator = "" if not text or text.endswith("\n") else "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="") as file:
+        file.write(f"{separator}*.[Ff][Cc][Ss][Tt][Dd] {attribute}\n")
+    return f"Added {attribute} to {path}." + (" Commit this file." if commit else "")
+
+
 def setup_git(all_repositories=False):
     """Register this command as a git diff driver, for one clone or for the user. Return the messages for the user."""
-    if all_repositories:
-        scope, attributes = "--global", _global_attributes_file()
-    else:
-        scope = "--local"
-        attributes = Path(_git("rev-parse", "--show-toplevel").decode().strip()) / ".gitattributes"
+    scope, attributes = git_setup_target(all_repositories)
     command = [Path(sys.executable).as_posix(), Path(__file__).resolve().as_posix(), "--textconv"]
     _git("config", scope, "diff.freecad.textconv", " ".join(shlex.quote(c) for c in command))
     _git("config", scope, "diff.freecad.xfuncname", r"^(\[.*)$")
-    messages = [
-        f"Set the git diff driver 'freecad' for {'all your repositories' if all_repositories else 'this clone'}."
+    where = "all your repositories" if all_repositories else "this clone"
+    return [
+        f"Set the git diff driver 'freecad' for {where}.",
+        add_attribute(attributes, "diff=freecad", commit=not all_repositories),
     ]
-    text = attributes.read_text(encoding="utf-8") if attributes.exists() else ""
-    if "diff=freecad" in text:
-        messages.append(f"{attributes} already uses the driver.")
-    else:
-        separator = "" if not text or text.endswith("\n") else "\n"
-        attributes.parent.mkdir(parents=True, exist_ok=True)
-        with attributes.open("a", encoding="utf-8", newline="") as file:
-            file.write(f"{separator}*.[Ff][Cc][Ss][Tt][Dd] diff=freecad\n")
-        messages.append(f"Added a line to {attributes}." + ("" if all_repositories else " Commit this file."))
-    return messages
 
 
 # --- command line ----------------------------------------------------------

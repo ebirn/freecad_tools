@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `freecad-merge` merges two versions of a FreeCAD file by object and property, and FreeCAD calculates the result again.
+  `freecad-merge --setup-git` makes `git merge` use it for `.FCStd` files. Changes of the same property on both sides are
+  conflicts, which the report lists with their values.
+
 ### Fixed
 
 - `freecad-diff` does not show a changed imported shape if FreeCAD only changed the state flags in its data.
