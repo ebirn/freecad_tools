@@ -182,7 +182,7 @@ def _sketch_unit(names, props, expressions):
             line = fd._constraint_line(element)
             if driven or element.get("IsDriving") == "0":  # the value is a result
                 derived.append(line)
-                element = copy.copy(element)
+                element = copy.deepcopy(element)  # copy.copy() shares the attributes
                 element.set("Value", "0")
                 line = fd._constraint_line(element)
             value.append(" := ".join([line, *driven]))
@@ -202,7 +202,7 @@ def _sketch_unit(names, props, expressions):
 
 def _masked_placement(prop, paths):
     """A placement without the parts that expressions calculate."""
-    element = copy.copy(next(prop.iter("PropertyPlacement")))
+    element = copy.deepcopy(next(prop.iter("PropertyPlacement")))
     for path in paths:
         axis = re.fullmatch(r"\w+\.Base\.([xyz])", path)
         for key in [f"P{axis.group(1)}"] if axis else ("Q0", "Q1", "Q2", "Q3"):
@@ -261,8 +261,21 @@ def units(obj, document, assembly_members=frozenset()):
                 derived = ""
         except (ValueError, TypeError, OverflowError, StopIteration):
             text, derived = ET.tostring(prop, encoding="unicode").strip(), ""
-        names = (name, "LinkPlacement") if name == "Placement" and "LinkPlacement" in props else (name,)
+        names = (name,)
+        if name == "Placement":
+            # FreeCAD takes the position from the stored shape when it opens a file, so the calculated shape goes along
+            extra = ["LinkPlacement"] + ["Shape"] * (obj.type_id != "Part::Feature")
+            names += tuple(n for n in extra if n in props)
         result[name] = Unit(names, paths, "\n".join(filter(None, [driven, text])), derived)
+    if obj.type_id == "Part::Feature" and "Placement" in result and "Shape" in result:
+        # An imported shape contains its position, so one side cannot move it while the other side replaces it
+        place, shape = result.pop("Placement"), result.pop("Shape")
+        result["Placement and Shape"] = Unit(
+            place.names + shape.names,
+            place.paths + shape.paths,
+            f"{place.value}\n{shape.value}",
+            place.derived + shape.derived,
+        )
     if "cells" in props and obj.type_id != "Assembly::BomObject":  # FreeCAD calculates a BOM
         for address, cell in _cells(props["cells"]).items():
             result[f"cell {address}"] = Unit((), (), _cell_text(cell))

@@ -12,7 +12,7 @@ test: test-unit
 
 # Run unit tests (without FreeCAD dependency)
 test-unit:
-    python3 -m pytest tests/ --ignore=tests/test_fc_export_integration.py ${PYTEST_FLAGS:-}
+    python3 -m pytest tests/ --ignore-glob='tests/*_integration.py' ${PYTEST_FLAGS:-}
 
 # Run integration tests (require FreeCAD)
 test-integration:
@@ -22,7 +22,7 @@ test-integration:
         echo "Set FREECAD_CMD environment variable or install FreeCAD"; \
         exit 1; \
     fi; \
-    "$freecad_cmd" -c "import sys; sys.path.insert(0, 'tests'); sys.path.insert(0, 'tools'); import pytest; sys.exit(pytest.main(['tests/test_fc_export_integration.py', ${PYTEST_FLAGS:-}] ))"
+    "$freecad_cmd" -c "import sys; sys.path.insert(0, 'tests'); sys.path.insert(0, 'tools'); import pytest; sys.exit(pytest.main(['tests/test_fc_export_integration.py', 'tests/test_freecad_merge_integration.py', ${PYTEST_FLAGS:-}] ))"
 
 # Run all tests including integration
 test-all: test-unit test-integration

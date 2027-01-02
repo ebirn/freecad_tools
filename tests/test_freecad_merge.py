@@ -173,6 +173,21 @@ def test_cells():
     assert len(report.conflicts) == 1
 
 
+def test_merge_does_not_change_calculated_values():
+    """A value that an expression calculates stays in the file, also if the merge does not touch its object."""
+    driven = (
+        *sketch(20, name="Width"),
+        expressions(**{"Constraints.Width": "Params.width"}),
+        placement(Px=1),
+    )
+    box = (placement(Px=4, Py=5), expressions(**{"Placement.Base.x": "Params.width"}))
+    both = {"Outline": (SKETCH, driven), "Plate": (BOX, box)}
+    report, objects = merged(both, both, both)
+    assert not report.changes and not report.conflicts
+    assert any('"Width" = 20' in line for line in objects["Outline"])
+    assert any("(4, 5, 0)" in line for line in objects["Plate"])
+
+
 # --- sketches --------------------------------------------------------------
 
 
