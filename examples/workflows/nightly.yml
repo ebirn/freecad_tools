@@ -1,6 +1,6 @@
 # Nightly release for a FreeCAD project that uses freecad_tools.
 # Copy to .github/workflows/nightly.yml and change the project name and the paths.
-# Pinned to v0.10.0: the uses: ref also selects the container image.
+# Pinned to v0.12.0: the uses: ref also selects the container image.
 # @main follows the development version. See "Pinning" in the freecad_tools README.
 name: Nightly Release
 
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   publish:
-    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@v0.10.0
+    uses: ebirn/freecad_tools/.github/workflows/reusable-publish-release.yml@v0.12.0
     with:
       config_path: .freecad_tools/config.yml
       gui_session: run

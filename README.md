@@ -165,8 +165,8 @@ Your repository refers to `freecad_tools` in two places:
 
 | Place | Value in the examples |
 | --- | --- |
-| `uses:` in the workflows | `@v0.10.0` |
-| `rev:` in `.pre-commit-config.yaml` | `v0.10.0` |
+| `uses:` in the workflows | `@v0.12.0` |
+| `rev:` in `.pre-commit-config.yaml` | `v0.12.0` |
 
 The workflow reference also selects the container image. If you upgrade from `v0.9.0` or older, remove
 `container_image` from your workflows. Reference: [Pinning](#pinning).
@@ -425,7 +425,7 @@ The build runs after CI passes for a push to a branch or a `v*` tag. You can als
 | `freecad` | yes | `freecad-latest` (default branch), `freecad-<branch or tag>`, `freecad-<7-char commit SHA>` |
 | `tools` | no | `latest` (default branch), `tools-<branch or tag>`, `tools-<7-char commit SHA>` |
 
-Examples: `freecad-main`, `freecad-v0.10.0`, `tools-main`. The images are built for `linux/amd64` only.
+Examples: `freecad-main`, `freecad-v0.12.0`, `tools-main`. The images are built for `linux/amd64` only.
 
 Use the `freecad` image for exports. The reusable workflows run it like this:
 
@@ -464,12 +464,11 @@ Copy these files to `.github/workflows/` in your repository. Change only the pro
 | File | Trigger | Calls | Permissions |
 | --- | --- | --- | --- |
 | [`examples/workflows/ci.yml`](examples/workflows/ci.yml) | push to `main`, pull request, by hand | `reusable-build-3mf-artifacts.yml` with `dry_run: true` | `contents: read` |
-| [`examples/workflows/diff.yml`](examples/workflows/diff.yml) | pull request | `reusable-diff-freecad.yml` | `contents: read`, `pull-requests: write` |
+| [`examples/workflows/diff.yml`](examples/workflows/diff.yml) | pull request | `reusable-diff-freecad.yml` with `images: true` | `contents: write`, `pull-requests: write` |
 | [`examples/workflows/nightly.yml`](examples/workflows/nightly.yml) | every night, by hand | `reusable-publish-release.yml` with `is_rolling_release: true` | `contents: write`, `actions: read` |
 | [`examples/workflows/tag.yml`](examples/workflows/tag.yml) | push of a `v*` tag, by hand with `release_tag` | `reusable-publish-release.yml` with `is_rolling_release: false` | `contents: write`, `actions: read` |
 
-- Use `diff.yml` to see the changes of the FreeCAD files in each pull request. It needs no config. It uses
-  `@main`, because `v0.10.0` does not have this workflow.
+- Use `diff.yml` to see the changes of the FreeCAD files in each pull request. It needs no config.
 - Use `ci.yml` to check every change: the dry run checks the config and that the source files exist.
   It writes no files.
 - Use `nightly.yml` for a download of the latest state. Each run replaces the assets of the release `nightly`.
@@ -576,7 +575,7 @@ is cut, and the text says how many lines are missing.
 
 #### Pinning
 
-The examples pin to the release `v0.10.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
+The examples pin to the release `v0.12.0`. Do not pin to `v0.6.0`: it fails when `bundle_paths` contains a
 directory (#57), and the registry has no image for it.
 
 If you do not set `container_image`, the workflow selects the image from its own reference:

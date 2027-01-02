@@ -3,7 +3,7 @@
 # rev must be v0.6.0 or newer: older versions do not find .freecad_tools/config.yml.
 repos:
   - repo: https://github.com/ebirn/freecad_tools
-    rev: v0.10.0
+    rev: v0.12.0
     hooks:
       - id: freecad-export
       - id: freecad-export-manual
