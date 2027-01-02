@@ -25,7 +25,7 @@ jobs:
         run: |
           uv run pytest \
             tests/ \
-            --ignore=tests/test_fc_export_integration.py \
+            --ignore-glob='tests/*_integration.py' \
             --cov=tools \
             --cov-report=xml \
             --cov-report=term-missing \

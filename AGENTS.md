@@ -33,11 +33,11 @@ make test                     # = make test-unit, no FreeCAD needed
 python3 -m pytest tests/test_export_config.py -v                        # one file
 python3 -m pytest tests/test_export_config.py::TestClass::test_name -v  # one test
 
-make test-integration         # needs FreeCAD; runs tests/test_fc_export_integration.py in freecadcmd
+make test-integration         # needs FreeCAD; runs tests/*_integration.py in freecadcmd
 make test-all                 # unit + integration
 ```
 
-`make test` runs `python3 -m pytest tests/ --ignore=tests/test_fc_export_integration.py`. `PYTEST_FLAGS`
+`make test` runs `python3 -m pytest tests/ --ignore-glob='tests/*_integration.py'`. `PYTEST_FLAGS`
 adds pytest flags. The `Justfile` has the same targets (`just test`, `just test-integration`, ...).
 `FREECAD_CMD` sets the freecadcmd path for `make test-integration` (default
 `/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd`).
@@ -45,7 +45,7 @@ adds pytest flags. The `Justfile` has the same targets (`just test`, `just test-
 CI unit test run with coverage (`.github/workflows/ci.yml`):
 
 ```bash
-python -m pytest tests/ --ignore=tests/test_fc_export_integration.py --cov=tools -q
+python -m pytest tests/ --ignore-glob='tests/*_integration.py' --cov=tools -q
 ```
 
 For an HTML report in `htmlcov/` (git-ignored), add `--cov-report=html`.
@@ -61,14 +61,14 @@ Tests that need FreeCAD, and where they run:
 
 | Tests | CI (`.github/workflows/integration.yml`) | Local |
 |-------|------------------------------------------|-------|
-| `tests/test_fc_export_integration.py` | yes, in the `freecad-latest` image | `make test-integration` |
+| `tests/test_fc_export_integration.py`, `tests/test_freecad_merge_integration.py` | yes, in the `freecad-latest` image | `make test-integration` |
 | `TestDryRunCli` in `tests/test_config_backward_compat.py` | yes | `make test`, skipped without freecadcmd |
 | `--dry-run` of `tests/export_test_config.yml` and a real export of `basic_export` | yes | `just export-item basic_export` |
 | `test_run_orca_slicer_real_execution` | no, skipped: the image has no OrcaSlicer | `make test-integration` |
 | `tests/test_macros_bundled_python.py` | no | command below |
 | Full export of `tests/export_test_config.yml` (slicers, screenshots, TechDraw) | no | `just export` |
 
-`FREECAD_TOOLS_REQUIRE_FREECAD=1` makes `tests/test_fc_export_integration.py` fail instead of skip when FreeCAD
+`FREECAD_TOOLS_REQUIRE_FREECAD=1` makes these integration tests fail instead of skip when FreeCAD
 is not found. The CI job sets it. The job takes FreeCAD from the image of the last `main` and the code from the
 checkout.
 
@@ -138,6 +138,9 @@ changes:
 - freecadcmd saves no `GuiDocument.xml`. The view settings come from the merged file.
 - FreeCAD reads the parts of the archive in the order in which the XML names them. `write_document()` keeps that order.
   In another order, shapes load as empty and FreeCAD shows no error.
+- FreeCAD takes the position of an object from its stored shape when it opens a file. Copy the shape with the position.
+- `tests/test_freecad_merge_integration.py` merges each pair of its `EDITS` with the real FreeCAD and compares the result
+  with a document that got both edits in FreeCAD. If you add support for a kind of edit, add it to `EDITS`.
 
 User documentation of each mode: README.md "Command-Line Interface", "Inspect a Document", "Batch Runs",
 "Printables Upload Package", "Output Root Override", "Diagnosing setup issues".
