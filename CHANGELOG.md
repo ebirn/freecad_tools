@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.13.0] - 2027-01-02
+
 ### Added
 
 - Support marks: a helper body with the property `SupportFor` marks where another body needs print supports. The 3MF
