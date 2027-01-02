@@ -37,7 +37,7 @@ def mark_shape(mark, obj):
 
 def split_faces(shape, marks):
     """Return the faces of shape as one compound, split where the border of a mark crosses them."""
-    import Part
+    import Part  # pylint: disable=import-error
 
     pieces = []
     for solid in shape.generalFuse(marks)[0].Solids:
@@ -68,8 +68,8 @@ def marked_mesh(obj, marks, tolerance, rotation):
     Returns:
         (mesh, indices of the marked facets)
     """
-    import FreeCAD
-    import Mesh
+    import FreeCAD  # pylint: disable=import-error
+    import Mesh  # pylint: disable=import-error
 
     usable = []
     for mark in marks:
