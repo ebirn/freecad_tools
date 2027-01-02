@@ -22,7 +22,7 @@ test-integration:
 		echo "Set FREECAD_CMD environment variable or install FreeCAD"; \
 		exit 1; \
 	fi
-	$(FREECAD_CMD) -c "import sys; sys.path.insert(0, 'tests'); sys.path.insert(0, 'tools'); import pytest; sys.exit(pytest.main(['tests/test_fc_export_integration.py', 'tests/test_freecad_merge_integration.py', $(PYTEST_FLAGS)]))"
+	$(FREECAD_CMD) -c "import sys; sys.path.insert(0, 'tests'); sys.path.insert(0, 'tools'); import pytest; sys.exit(pytest.main(['tests/test_fc_export_integration.py', 'tests/test_freecad_merge_integration.py', 'tests/test_support_marks_integration.py', $(PYTEST_FLAGS)]))"
 
 # Run all tests including integration
 test-all: test-unit test-integration

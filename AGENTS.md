@@ -61,7 +61,7 @@ Tests that need FreeCAD, and where they run:
 
 | Tests | CI (`.github/workflows/integration.yml`) | Local |
 |-------|------------------------------------------|-------|
-| `tests/test_fc_export_integration.py`, `tests/test_freecad_merge_integration.py` | yes, in the `freecad-latest` image | `make test-integration` |
+| `tests/test_fc_export_integration.py`, `tests/test_freecad_merge_integration.py`, `tests/test_support_marks_integration.py` | yes, in the `freecad-latest` image | `make test-integration` |
 | `TestDryRunCli` in `tests/test_config_backward_compat.py` | yes | `make test`, skipped without freecadcmd |
 | `--dry-run` of `tests/export_test_config.yml` and a real export of `basic_export` | yes | `just export-item basic_export` |
 | `test_run_orca_slicer_real_execution` | no, skipped: the image has no OrcaSlicer | `make test-integration` |
@@ -169,12 +169,14 @@ tools/fc_export.py
    - if FreeCAD cannot be imported, it runs itself again with freecadcmd (no CLI args, env vars only)
    - loads the .FCStd, resolves bodies by Name or Label (resolve_object_identifier)
    - applies rotation and position, checks the print plate
+   - finds the facets that need supports (tools/support_marks.py)
    - exports each body to a temporary STL (tessellation tolerance 0.1 % of the largest dimension, min 0.001 mm)
    | subprocess, Python from FREECAD_TOOLS_LIB3MF_PYTHON (else .venv/bin/python3)
 tools/lib3mf_utils.py
    - parses the STL files, removes duplicate vertices (rounded to 4 decimals)
    - writes the 3MF with the lib3mf bindings (create_3mf_from_stls)
    - writes the config metadata and the git metadata that fc_export.py collects with tools/git_utils.py
+   - paints the marked facets in the XML that lib3mf wrote (write_support_marks)
    - copies the slicer settings parts of the template with zipfile (copy_slicer_settings_from_template)
 ```
 
@@ -198,7 +200,8 @@ an earlier run.
 |------|---------|
 | `tools/export.py` | CLI entry, config discovery, schema check, `--doctor`, `--inspect`, `--batch`, `--printables` |
 | `tools/fc_export.py` (about 3500 lines) | FreeCAD-side logic: config loading (`load_config()`), body resolution, transforms, plate check, STL export, `body_source` modes, slicer, TechDraw, screenshots, BOM extraction |
-| `tools/lib3mf_utils.py` | STL to 3MF, metadata, slicer settings of the template |
+| `tools/lib3mf_utils.py` | STL to 3MF, metadata, support marks, slicer settings of the template |
+| `tools/support_marks.py` | support marks: helper bodies with `SupportFor`, split of the faces, marked facets |
 | `tools/config.schema.json` | JSON Schema for the config file, shipped in the wheel |
 | `tools/binary_discovery.py` | search paths and overrides for freecadcmd, the GUI binary and slicers (stdlib only) |
 | `tools/doctor.py` | `--doctor` checks |
@@ -241,6 +244,10 @@ An env override is used only if it names an executable file. Windows paths are s
   origin with fixed document axes.
 - `plate: {size: [x, y]}` on an item: the export and the dry run fail if a part lies outside the bed or two
   parts share volume.
+- A body with `SupportFor` (link to another body) marks where that body needs supports. The facet indices refer to
+  the STL, so the conversion to 3MF must keep the order and the number of the triangles. Do not write the helper as a
+  support enforcer volume: PrusaSlicer and OrcaSlicer expect different structures, and each prints the other one
+  as solid material.
 - `ExportRotation` angles come from FreeCAD in radians; `fc_export.py` converts them to degrees.
 
 Full reference: README.md "Full Configuration Reference", "Configuration Schema", "Body Selection Modes",

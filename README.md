@@ -12,6 +12,7 @@ Python tools that export FreeCAD designs to 3MF files for 3D printing with Prusa
 - **TechDraw export**: exports technical drawings to PDF
 - **Bill of materials**: writes a BOM CSV from assemblies, with custom fields
 - **Body marking**: marks bodies in FreeCAD, so that the export finds them without a body list
+- **Support marks**: marks in FreeCAD where a part needs print supports, so you do not paint them in the slicer
 - **Parametric variants**: generates design variants with FreeCAD macros
 - **Text engraving**: engraves text on parts with a font file of your choice
 - **Templates**: keeps the PrusaSlicer printer settings of a template 3MF file
@@ -1347,6 +1348,38 @@ export:
   item. Rename one of them in FreeCAD. Other objects with the same Label are no problem.
 - The export and `--dry-run` fail if a document does not exist, is corrupt, or is listed twice (also through a
   symlink). They also fail if a body is missing or malformed. The error names the item, the document and the body.
+
+---
+
+### 11. Mark Print Supports
+
+Mark in FreeCAD where a part needs supports. The slicer then puts supports only there.
+
+1. Make a helper body around the overhang, for example a `Part::Box`. It must touch or contain the face that needs supports.
+2. Add the property `SupportFor` to the helper: in the Property editor, right-click, select **Add Property**, and set the
+   type `App::PropertyLink`.
+3. Set `SupportFor` to the body that you print.
+4. Export as usual. Do not add the helper to the `bodies` list or set `ExportTo3MF` on it, because then it is printed.
+
+With Python:
+
+```python
+helper.addProperty("App::PropertyLink", "SupportFor", "freecad_tools")
+helper.SupportFor = doc.getObject("Body")
+```
+
+- The export marks each face in the helper that points down and is flatter than 45 degrees. It uses the `rotation` of the
+  body on the plate. Faces on the print bed get no mark. If the helper covers only a part of a face, only that part gets
+  supports.
+- A body can have several helpers. If a helper marks nothing, the export logs a warning.
+- Set the size and the position of the helper with expressions, so that it follows changes of the model.
+- If the helper and the body are in different `App::Part` containers, use the type `App::PropertyLinkGlobal`. FreeCAD moves
+  a body with an `App::PropertyLink` into the container of the helper.
+- For a marked body, the 3MF turns on "supports for support enforcers only" in PrusaSlicer and "normal (manual)" in
+  OrcaSlicer. This replaces the support setting of your print profile for this body only. The 3MF needs no `template`.
+
+The marks are tested with PrusaSlicer 2.9 and OrcaSlicer 2.5. Bambu Studio reads the same format as OrcaSlicer, but is not
+tested. Other slicers and the PrusaSlicer 3.0 beta are not tested either, and can ignore the marks.
 
 ---
 
