@@ -32,6 +32,11 @@ try:
 except ImportError:
     from tools import binary_discovery
 
+try:
+    import support_marks
+except ImportError:
+    from tools import support_marks
+
 
 def parse_args():
     """Parse command-line arguments."""
@@ -2413,6 +2418,15 @@ def add_document_bodies(doc, item, source_bodies):
                         copy.Shape = obj.Shape.copy()
                         copies[obj_name] = copy.Name
                         added.append(copy.Name)
+                        for mark in support_marks.find_marks(other, obj):
+                            if not has_shape(mark):
+                                continue
+                            mark_copy = doc.addObject("Part::Feature", "MultiDocumentSupportMark")
+                            mark_copy.addProperty("App::PropertyLink", support_marks.PROPERTY)
+                            mark_copy.SupportFor = copy
+                            mark_copy.Label = mark.Label
+                            mark_copy.Shape = support_marks.mark_shape(mark, obj)
+                            added.append(mark_copy.Name)
                 if copies[obj_name]:
                     specs.append({**spec, "body": copies[obj_name]} if isinstance(spec, dict) else copies[obj_name])
         finally:
@@ -2633,7 +2647,13 @@ def export_bodies_to_3mf_with_template(
                 stl_file = os.path.join(stl_dir, f"{stl_filename}.stl")
 
                 # Export STL
-                mesh = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance))
+                marks = support_marks.find_marks(doc, obj)
+                if marks:
+                    turn = plate_placement(rotation, None).Rotation
+                    mesh, marked = support_marks.marked_mesh(obj, marks, tessellation_tolerance, turn)
+                    logger.info(f"Support marks of '{obj_label}': {len(marked)} facets")
+                else:
+                    mesh, marked = Mesh.Mesh(obj.Shape.tessellate(tessellation_tolerance)), []
                 if mesh.CountFacets == 0:
                     raise ValueError("the mesh has 0 facets")
                 mesh.write(stl_file)
@@ -2644,7 +2664,7 @@ def export_bodies_to_3mf_with_template(
                 if body_count[body_key] > 1:
                     mesh_label = f"{export_name}_{obj_label}_{body_count[body_key]}"
 
-                stl_files.append((mesh_label, stl_file))
+                stl_files.append({"label": mesh_label, "path": stl_file, "support_triangles": marked})
 
                 # Collect transform for this body
                 transform_dict = {}
@@ -2677,7 +2697,7 @@ def export_bodies_to_3mf_with_template(
         # Build config for lib3mf subprocess
         lib3mf_config = {
             "output_path": abs_output_path,
-            "stl_files": [{"label": label, "path": path} for label, path in stl_files],
+            "stl_files": stl_files,
         }
 
         # Add transforms if any are specified
@@ -2745,6 +2765,7 @@ def export_bodies_to_3mf_with_template(
             logger.error(f"lib3mf subprocess failed with exit code {result.returncode}")
             if result.stderr:
                 logger.error(f"lib3mf STDERR:\n{result.stderr.strip()[-4000:]}")
+            remove_stale_output(output_path)
             return False
 
         # Verify the 3MF file was actually created

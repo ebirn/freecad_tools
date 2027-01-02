@@ -396,12 +396,84 @@ def copy_slicer_settings_from_template(template_path: str, output_path: str) -> 
     return list(parts)
 
 
+SLIC3R_NAMESPACE = "http://schemas.slic3r.org/3mf/2017/06"
+# A triangle painted with "support enforcer". PrusaSlicer reads the first attribute, OrcaSlicer and Bambu Studio the
+# second. Other programs ignore both.
+SUPPORT_PAINT = 'slic3rpe:custom_supports="4" paint_supports="4" '
+
+
+def write_support_marks(output_path: str, support_triangles: list[list[int]]) -> None:
+    """Paint supports on the given triangles of the 3MF and turn supports on for their objects.
+
+    lib3mf cannot write attributes of slicers, so this changes the XML that it wrote. The supports of a marked object
+    are only where it is painted. The other objects keep the settings of the slicer.
+
+    Args:
+        output_path: 3MF file that lib3mf wrote
+        support_triangles: for each mesh object, in the order of the file, the indices of its triangles
+    """
+    import re
+    import zipfile
+    from xml.sax.saxutils import quoteattr, unescape
+
+    model_part, types_part = "3D/3dmodel.model", "[Content_Types].xml"
+    with zipfile.ZipFile(output_path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+
+    head, *objects = re.split(r"(?=<object )", parts[model_part].decode("utf-8"))
+    if len(objects) != len(support_triangles):
+        raise ValueError(f"the 3MF has {len(objects)} objects, but there are marks for {len(support_triangles)}")
+    prusa, orca = [], []
+    for i, indices in enumerate(support_triangles):
+        if not indices:
+            continue
+        tag = objects[i].split(">", 1)[0]
+        object_id = re.search(r' id="(\d+)"', tag).group(1)
+        name = quoteattr(unescape(re.search(r' name="([^"]*)"', tag).group(1), {"&quot;": '"', "&apos;": "'"}))
+        pieces = objects[i].split("<triangle ")
+        for index in indices:
+            pieces[index + 1] = SUPPORT_PAINT + pieces[index + 1]
+        objects[i] = "<triangle ".join(pieces)
+        prusa.append(
+            f' <object id="{object_id}" instances_count="1">\n'
+            f'  <metadata type="object" key="name" value={name}/>\n'
+            '  <metadata type="object" key="support_material" value="1"/>\n'
+            '  <metadata type="object" key="support_material_auto" value="0"/>\n'
+            f'  <volume firstid="0" lastid="{len(pieces) - 2}">\n'
+            f'   <metadata type="volume" key="name" value={name}/>\n'
+            '   <metadata type="volume" key="volume_type" value="ModelPart"/>\n'
+            "  </volume>\n </object>\n"
+        )
+        orca.append(
+            f' <object id="{object_id}">\n'
+            f'  <metadata key="name" value={name}/>\n'
+            '  <metadata key="enable_support" value="1"/>\n'
+            '  <metadata key="support_type" value="normal(manual)"/>\n'
+            f'  <part id="{object_id}" subtype="normal_part">\n'
+            f'   <metadata key="name" value={name}/>\n'
+            "  </part>\n </object>\n"
+        )
+    head = head.replace("<model ", f'<model xmlns:slic3rpe="{SLIC3R_NAMESPACE}" ', 1)
+    parts[model_part] = (head + "".join(objects)).encode("utf-8")
+    parts[types_part] = parts[types_part].replace(
+        b"</Types>", b'<Default Extension="config" ContentType="text/xml"/></Types>'
+    )
+    for part, entries in (("Slic3r_PE_model.config", prusa), ("model_settings.config", orca)):
+        text = '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + "".join(entries) + "</config>\n"
+        parts[f"Metadata/{part}"] = text.encode("utf-8")
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for part, data in parts.items():
+            archive.writestr(part, data)
+    logger.info(f"Painted supports on {len(prusa)} objects")
+
+
 def create_3mf_from_stls(
     stl_files: list[tuple[str, str]],
     output_path: str,
     template_path: str | None = None,
     metadata: dict | None = None,
     transforms: list[dict] | None = None,
+    support_triangles: list[list[int]] | None = None,
 ) -> tuple[bool, dict]:
     """
     Create a 3MF file with embedded meshes from STL files using lib3mf.
@@ -416,6 +488,7 @@ def create_3mf_from_stls(
                    Each transform dict can have:
                    - "rotation": [x_deg, y_deg, z_deg] (degrees, optional)
                    - "position": [x_mm, y_mm, z_mm] (millimeters, optional)
+        support_triangles: Optional list matching stl_files order: the indices of the STL triangles that need supports
 
     Returns:
         Tuple of (success: bool, quality_metrics: dict) where quality_metrics contains:
@@ -487,6 +560,8 @@ def create_3mf_from_stls(
         logger.info(f"Writing 3MF to {output_path}")
         writer = model.QueryWriter("3mf")
         writer.WriteToFile(output_path)
+        if support_triangles and any(support_triangles):
+            write_support_marks(output_path, support_triangles)
         if template_path:
             copy_slicer_settings_from_template(template_path, output_path)
 
@@ -527,7 +602,7 @@ def create_from_json_config(config_path: str) -> tuple[bool, dict]:
     {
         "output_path": "path/to/output.3mf",
         "stl_files": [
-            {"label": "Body1", "path": "path/to/body1.stl"},
+            {"label": "Body1", "path": "path/to/body1.stl", "support_triangles": [0, 7] (optional)},
             {"label": "Body2", "path": "path/to/body2.stl"}
         ],
         "template_path": "path/to/template.3mf" (optional),
@@ -571,9 +646,10 @@ def create_from_json_config(config_path: str) -> tuple[bool, dict]:
 
         # Convert config to list of tuples
         stl_files = [(item["label"], item["path"]) for item in stl_files_config]
+        support_triangles = [item.get("support_triangles") or [] for item in stl_files_config]
 
         logger.info(f"Loading config from {config_path}")
-        return create_3mf_from_stls(stl_files, output_path, template_path, metadata, transforms)
+        return create_3mf_from_stls(stl_files, output_path, template_path, metadata, transforms, support_triangles)
 
     except FileNotFoundError:
         raise

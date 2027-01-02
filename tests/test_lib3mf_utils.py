@@ -905,3 +905,120 @@ class TestTemplateSlicerSettings:
         template.write_text("not a zip file")
         with self._export(tmp_path, str(template)) as out:
             assert "3D/3dmodel.model" in out.namelist()
+
+
+class TestSupportMarks:
+    """Marked triangles reach the 3MF as painted supports for PrusaSlicer and OrcaSlicer. Uses the real lib3mf."""
+
+    TETRAHEDRON = [
+        [(0, 0, 0), (0, 10, 0), (10, 0, 0)],
+        [(0, 0, 0), (10, 0, 0), (0, 0, 10)],
+        [(0, 0, 0), (0, 0, 10), (0, 10, 0)],
+        [(10, 0, 0), (0, 10, 0), (0, 0, 10)],
+    ]
+
+    @pytest.fixture(autouse=True)
+    def _restore_locale(self):
+        # The lib3mf writer sets LC_CTYPE to "C" (see TestMetadataWrittenTo3MF)
+        saved = locale.setlocale(locale.LC_CTYPE)
+        yield
+        locale.setlocale(locale.LC_CTYPE, saved)
+
+    def _export(self, tmp_path, support_triangles, template=None):
+        import lib3mf_utils
+
+        stl = tmp_path / "part.stl"
+        create_minimal_binary_stl(stl, self.TETRAHEDRON)
+        config = {
+            "output_path": str(tmp_path / "out.3mf"),
+            "stl_files": [
+                {"label": label, "path": str(stl), "support_triangles": marked}
+                for label, marked in zip(("Plain", 'Marked & "quoted"', "Last"), support_triangles, strict=True)
+            ],
+            "template_path": template,
+        }
+        (tmp_path / "config.json").write_text(json.dumps(config))
+        success, _ = lib3mf_utils.create_from_json_config(str(tmp_path / "config.json"))
+        assert success is True
+        return tmp_path / "out.3mf"
+
+    @staticmethod
+    def _painted(output):
+        """Return {object id: [painted triangle indices]} and the object names."""
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        core = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+        prusa = "{http://schemas.slic3r.org/3mf/2017/06}custom_supports"
+        with zipfile.ZipFile(output) as zf:
+            root = ET.fromstring(zf.read("3D/3dmodel.model"))
+        painted, names = {}, {}
+        for obj in root.iter(f"{core}object"):
+            triangles = list(obj.iter(f"{core}triangle"))
+            painted[obj.get("id")] = [i for i, t in enumerate(triangles) if t.get(prusa) == "4"]
+            assert painted[obj.get("id")] == [i for i, t in enumerate(triangles) if t.get("paint_supports") == "4"]
+            names[obj.get("id")] = obj.get("name")
+        return painted, names
+
+    def test_paints_only_the_marked_triangles_of_the_marked_object(self, tmp_path):
+        painted, names = self._painted(self._export(tmp_path, [[], [0, 2], [3]]))
+        assert {names[key]: value for key, value in painted.items()} == {
+            "Plain": [],
+            'Marked & "quoted"': [0, 2],
+            "Last": [3],
+        }
+
+    def test_turns_supports_on_only_for_the_marked_object(self, tmp_path):
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        output = self._export(tmp_path, [[], [0, 2], []])
+        _, names = self._painted(output)
+        marked_id = next(key for key, name in names.items() if name.startswith("Marked"))
+        with zipfile.ZipFile(output) as zf:
+            prusa = ET.fromstring(zf.read("Metadata/Slic3r_PE_model.config"))
+            orca = ET.fromstring(zf.read("Metadata/model_settings.config"))
+            assert b'Extension="config"' in zf.read("[Content_Types].xml")
+            assert len(zf.namelist()) == len(set(zf.namelist()))
+
+        assert [obj.get("id") for obj in prusa.iter("object")] == [marked_id]
+        values = {m.get("key"): m.get("value") for m in prusa.iter("metadata") if m.get("type") == "object"}
+        assert values == {"name": 'Marked & "quoted"', "support_material": "1", "support_material_auto": "0"}
+        volume = prusa.find("object/volume")
+        assert (volume.get("firstid"), volume.get("lastid")) == ("0", "3")
+
+        assert [obj.get("id") for obj in orca.iter("object")] == [marked_id]
+        values = {m.get("key"): m.get("value") for m in orca.findall("object/metadata")}
+        assert values == {"name": 'Marked & "quoted"', "enable_support": "1", "support_type": "normal(manual)"}
+        assert orca.find("object/part").get("subtype") == "normal_part"
+
+    def test_without_marks_the_3mf_has_no_slicer_parts(self, tmp_path):
+        import zipfile
+
+        output = self._export(tmp_path, [[], [], []])
+        with zipfile.ZipFile(output) as zf:
+            assert not [name for name in zf.namelist() if name.startswith("Metadata/")]
+            assert b"slic3rpe" not in zf.read("3D/3dmodel.model")
+
+    def test_keeps_the_template_settings_and_stays_readable(self, tmp_path):
+        import zipfile
+
+        import lib3mf
+
+        template = str(Path(__file__).parent.parent / "templates/template_print_settings.3mf")
+        output = self._export(tmp_path, [[], [0], []], template)
+        with zipfile.ZipFile(output) as zf, zipfile.ZipFile(template) as tpl:
+            assert zf.read("Metadata/Slic3r_PE.config") == tpl.read("Metadata/Slic3r_PE.config")
+        model = lib3mf.get_wrapper().CreateModel()
+        model.QueryReader("3mf").ReadFromFile(str(output))
+        assert model.GetMeshObjects().Count() == 3
+
+    def test_mark_outside_the_mesh_fails_the_export(self, tmp_path):
+        import lib3mf_utils
+
+        stl = tmp_path / "part.stl"
+        create_minimal_binary_stl(stl, self.TETRAHEDRON)
+        success, _ = lib3mf_utils.create_3mf_from_stls(
+            [("Part", str(stl))], str(tmp_path / "out.3mf"), support_triangles=[[99]]
+        )
+        assert success is False

@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Support marks: a helper body with the property `SupportFor` marks where another body needs print supports. The 3MF
+  export paints these faces, and PrusaSlicer and OrcaSlicer put supports only there.
+
 ### Changed
 
 - The caller workflows in `examples/workflows/`, the pre-commit example and the README pin `v0.12.0`.
